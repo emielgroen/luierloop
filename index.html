@@ -193,36 +193,36 @@ BUILTIN.diaper = fromMap([
   '....wwwnnwww....',
   '.....wwwwww.....',
   '......wwww......']);
+// Robotstofzuiger van bovenaf: zwarte schijf, zilveren rand, lidar-koepel met blauw lampje
 BUILTIN.vacuum = fromMap([
   '................',
   '.....kkkkkk.....',
-  '...kkGGGGGGkk...',
-  '..kGGggggggGGk..',
-  '..kGggggggggGk..',
-  '.kGggggrrggggGk.',
-  '.kGgggrrrrgggGk.',
-  '.kGggggrrggggGk.',
-  '.kGggggggggggGk.',
-  '.kGggggggggggGk.',
-  '..kGggggggggGk..',
-  '..kGGggggggGGk..',
-  '...kkGGGGGGkk...',
+  '...kkggggggkk...',
+  '..kggGGGGGGggk..',
+  '.kgGGGkkkkGGGgk.',
+  '.kgGGkkbbkkGGgk.',
+  'kgGGGkkbbkkGGGgk',
+  'kgGGGGkkkkGGGGgk',
+  'kgGGGGGGGGGGGGgk',
+  'kgGGGGGGGGGGGGgk',
+  '.kgGGGGGGGGGGgk.',
+  '.kgGGGWWWWGGGgk.',
+  '..kggGGGGGGggk..',
+  '...kkggggggkk...',
   '.....kkkkkk.....']);
-BUILTIN.dog = fromMap([
-  '................',
-  '................',
-  '...........NN...',
-  '..........nnnN..',
-  '..........nknnnk',
-  '..........nnnnn.',
-  '.n........nnnr..',
-  '..n..nnnnnnnn...',
-  '...nnnnnnnnnn...',
-  '...nnnnnnnnnn...',
-  '...nnwwwwwnnn...',
-  '...nn.....nn....',
-  '...nn.....nn....',
-  '...NN.....NN....']);
+// Bakfiets met kind in de bak, zijaanzicht, rijdt naar rechts
+BUILTIN.bakfiets = mk(32, 16, p => {
+  const wheel = (cx, r) => { p(cx - r, 15 - 2 * r, 2 * r + 1, 1, '#222034'); p(cx - r, 15, 2 * r + 1, 1, '#222034');
+    p(cx - r - 1, 15 - 2 * r + 1, 1, 2 * r - 1, '#222034'); p(cx + r + 1, 15 - 2 * r + 1, 1, 2 * r - 1, '#222034'); p(cx, 15 - r, 1, 1, '#9badb7'); };
+  wheel(5, 3); wheel(26, 2);
+  p(5, 11, 14, 1, '#595652'); p(9, 6, 1, 6, '#595652');                 // frame
+  p(17, 6, 13, 6, '#8f563b'); p(17, 6, 13, 1, '#b98559'); p(29, 6, 1, 6, '#4b2f1f');  // houten bak
+  p(21, 2, 4, 4, '#eec39a'); p(21, 1, 4, 2, '#fbf236');                 // kind met geel helmpje
+  p(6, 0, 3, 3, '#eec39a'); p(6, 0, 3, 1, '#d9b44a');                   // ouder: hoofd
+  p(6, 3, 4, 5, '#24324f'); p(10, 4, 4, 1, '#24324f'); p(13, 4, 1, 2, '#595652');   // jas, arm, stuur
+  p(7, 8, 2, 3, '#eec39a'); p(9, 8, 1, 4, '#5c6b3a');                   // been
+  p(2, 2, 3, 2, '#5fcde4');                                              // fietstas
+});
 BUILTIN.oma = fromMap([
   '.....gggggg.....',
   '....gggggggg....',
@@ -403,7 +403,7 @@ const SLOTS = [
   {id:'jim',       w:1, name:'Jim',                hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje.'},
   {id:'diaper',    w:1, name:'Poepluier',          hint:'Obstakel.'},
   {id:'vacuum',    w:1, name:'Robotstofzuiger',    hint:'Obstakel.'},
-  {id:'dog',       w:1, name:'De hond',            hint:'Snel obstakel, kijkt naar rechts.'},
+  {id:'bakfiets',  w:2, name:'Bakfiets',           hint:'2 tegels breed, kind in de bak, rijdt naar rechts.'},
   {id:'oma',       w:1, name:'Oma',                hint:'Familie.'},
   {id:'opa',       w:1, name:'Opa',                hint:'Familie.'},
   {id:'tante',     w:1, name:'Tante',              hint:'Familie.'},
@@ -492,7 +492,7 @@ const SFX = {
   splash: () => noise(0.5, 0.3, 4000, 150),
   cry:    () => { for (let i = 0; i < 3; i++) tone(700, 0.22, 'sawtooth', 0.1, 950, i * 0.24); },
   bonk:   () => tone(160, 0.2, 'square', 0.2, 80),
-  bark:   () => { tone(300, 0.08, 'sawtooth', 0.2, 180); tone(320, 0.08, 'sawtooth', 0.2, 190, 0.14); },
+  bell:   () => { tone(2100, 0.25, 'triangle', 0.15); tone(2100, 0.25, 'triangle', 0.15, null, 0.15); },
   crib:   () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 'square', 0.1, null, i * 0.08)),
   pickup: () => { tone(880, 0.08, 'square', 0.1); tone(1320, 0.12, 'square', 0.1, null, 0.08); },
   level:  () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.15, 'square', 0.1, null, i * 0.11)),
@@ -562,7 +562,7 @@ const LANE_DEFS = [
   {row:4,  kind:'pillow', w:3, v:-1.1, n:3, loop:18, water:true},
   {row:5,  kind:'duck',   w:2, v: 1.3, n:4, loop:16, water:true, dive:true},
   {row:7,  kind:'family', w:1, v: 0.8, n:4, loop:16},
-  {row:8,  kind:'dog',    w:1, v:-2.2, n:2, loop:15},
+  {row:8,  kind:'bakfiets', w:2, v:-2.0, n:2, loop:16},
   {row:9,  kind:'vacuum', w:1, v: 1.5, n:3, loop:16},
   {row:10, kind:'diaper', w:1, v:-1.0, n:4, loop:15},
 ];
@@ -596,23 +596,23 @@ const standable = o => { const ph = divePhase(o); return ph < 5.0 || ph > 6.6; }
    TEKSTEN
    ===================================================================== */
 const DEATH = {
-  diaper:  ['CODE BRUIN.', 'DIE LUIER WAS NOG NIET LEEG.', 'MIDDEN IN DE POEP. LETTERLIJK.'],
-  vacuum:  ['DE ROBOTSTOFZUIGER WINT.', 'OPGEZOGEN.', 'DE STOFZUIGER HAD VOORRANG.'],
-  dog:     ['DE HOND WIL SPELEN.', 'OMVERGELOPEN DOOR DE HOND.', 'DE HOND WAS JALOERS.'],
-  oma:     ['OMA WEET HET BETER.', '"BIJ ONS VROEGER..."', 'OMA HEEFT NOG WAT TIPS.'],
-  opa:     ['OPA HEEFT EEN VERHAAL.', 'OPA BEGINT OVER VROEGER.', 'OPA WIL EVEN EEN BAKKIE DOEN.'],
-  tante:   ['TANTE WIL EERST NOG EEN FOTO.', '"MAG IK HEM EVEN VASTHOUDEN?"', 'TANTE MAAKT EEN STORY.'],
-  oom:     ['OOM HEEFT WEER EEN GRAP.', '"EN, AL GESLAPEN?" NEE.', 'OOM WIL EEN BIERTJE DOEN.'],
-  water:   ['PLONS.', 'DAN MAAR IN BAD.', 'NAT PAK.'],
-  drift:   ['WEGGEDREVEN.'],
-  timeout: ['DE BABY IS WAKKER. SUCCES.', 'SLAAPRAAM GEMIST.'],
+  diaper:  ['CODE BRUIN.', 'DIE LUIER WAS NOG NIET LEEG.', 'DIT STOND NIET IN HET ZWANGERSCHAPSBOEK.', 'POEP TOT AAN JE ENKELS. WELKOM.'],
+  vacuum:  ['DE ROBOTSTOFZUIGER HEEFT JE IN KAART GEBRACHT.', 'OPGEZOGEN. DE APP STUURT EEN MELDING.', 'DE STOFZUIGER WERKT VOOR JOU. ZOGENAAMD.'],
+  bakfiets:['OMVERGEREDEN DOOR EEN BAKFIETS. ELEKTRISCH, NATUURLIJK.', 'DE BAKFIETS HEEFT ALTIJD VOORRANG.', 'DIE BAKFIETS KOSTTE MEER DAN JOUW AUTO.'],
+  oma:     ['OMA WEET HET BETER.', '"BIJ ONS SLIEPEN ZE GEWOON OP DE BUIK."', 'OMA HEEFT EEN MENING. EN NOG EEN.'],
+  opa:     ['OPA HEEFT EEN VERHAAL. DEEL 1 VAN 6.', '"IN MIJN TIJD HADDEN WE GEEN APPS."', 'OPA WIL EVEN EEN BAKKIE DOEN.'],
+  tante:   ['TANTE WIL EERST NOG EEN FOTO.', '"MAG IK HEM EVEN VASTHOUDEN?" NEE.', 'JE STAAT NU IN TANTES STORY.'],
+  oom:     ['OOM HEEFT WEER EEN GRAP.', '"EN, AL GESLAPEN?" HAHA. NEE.', '"JE ZIET ER WEL MOE UIT HE."'],
+  water:   ['PLONS.', 'DAN MAAR IN BAD.', 'NAT PAK. DE BABY LACHT.'],
+  drift:   ['WEGGEDREVEN. EVEN RUST, EINDELIJK.'],
+  timeout: ['DE BABY IS WAKKER. SUCCES.', 'SLAAPRAAM GEMIST. VOLGENS HET SCHEMA.'],
   wall:    ['AU. DAT IS GEEN WIEGJE.'],
   taken:   ['BEZET. DAAR LIGT AL EEN BABY.'],
 };
 const RESCUE = [
-  'NEEMT DE BABY EVEN OVER.', 'KOMT MET KOFFIE.', 'VEEGT JE SCHOEN SCHOON.', 'HEEFT EEN SCHONE LUIER BIJ ZICH.',
-  'DOET DE NACHTVOEDING.', 'ZET JE WEER OP JE BENEN.', 'NEEMT DE HOND MEE NAAR BUITEN.', 'ZEGT DAT JE HET GOED DOET.',
-  'STUURT IEDEREEN EVEN WEG.', 'BRENGT EEN STROOPWAFEL.',
+  'NEEMT DE BABY EVEN OVER. TWEE MINUTEN.', 'KOMT MET KOFFIE. LAUW, MAAR TOCH.', 'HEEFT EEN SCHONE LUIER BIJ ZICH. HELD.',
+  'DOET DE NACHTVOEDING. ZEGT DAT HET LEUK WAS.', 'ZET JE WEER OP JE BENEN.', 'ZEGT DAT JE HET GOED DOET. LIEGT EEN BEETJE.',
+  'STUURT DE VISITE NAAR HUIS.', 'BRENGT EEN STROOPWAFEL.', 'HEEFT OOK GEEN IDEE, MAAR LOOPT MEE.', 'BRENGT SOEP. VOOR DRIE DAGEN.',
 ];
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -681,7 +681,7 @@ function reachTop() {
   filled[i] = true; px = CRIBS[i];
   const pts = 50 + Math.floor(napLeft) * 10;
   addScore(pts);
-  popup('SLAAP LEKKER! +' + pts, CRIBS[i], 1);
+  popup('SLAAPT. VOOR NU. +' + pts, CRIBS[i], 1);
   if (pacifier && pacifier.slot === i) { addScore(200); popup('SPEEN +200', CRIBS[i], 2, '#5fcde4'); pacifier = null; }
   sfx('crib');
   if (filled.every(Boolean)) {
@@ -698,7 +698,7 @@ function die(cause) {
   if (cause === 'water' || cause === 'drift') sfx('splash');
   else if (cause === 'timeout') sfx('cry');
   else if (cause === 'wall' || cause === 'taken') sfx('bonk');
-  else if (cause === 'dog') sfx('bark');
+  else if (cause === 'bakfiets') sfx('bell');
   else sfx('squish');
   if (rescuer) setTimeout(() => state === 'dying' && sfx('rescue'), 1300);
 }
@@ -774,7 +774,7 @@ function updatePlay(dt) {
   }
   if (row === 6 && coffee && Math.round(px) === coffee.col) {
     addScore(100); napLeft = Math.min(CONFIG.napSeconds, napLeft + 10);
-    popup('KOFFIE! +100 +10 SEC', coffee.col, 6, '#fbf236'); coffee = null; sfx('pickup');
+    popup('KOFFIE! LAUW. +100 +10 SEC', coffee.col, 6, '#fbf236'); coffee = null; sfx('pickup');
   }
 }
 
@@ -831,6 +831,15 @@ function render() {
       } else {
         const bob = l.kind === 'family' ? Math.abs(Math.sin(time * 6 + o.x)) * -3 : 0;
         draw(o.kind, o.x * TS, y + bob, o.w * TS, TS, flip && !RELATIVES.includes(o.kind));
+        if (o.kind === 'vacuum') {                    // draaiende zijborstels aan de voorkant
+          const fx = o.x * TS + (l.v > 0 ? 42 : 6);
+          ctx.strokeStyle = '#9badb7'; ctx.lineWidth = 2;
+          for (const by of [y + 12, y + 36]) for (let k = 0; k < 3; k++) {
+            const a = time * 18 + k * 2.09; ctx.beginPath(); ctx.moveTo(fx, by); ctx.lineTo(fx + Math.cos(a) * 7, by + Math.sin(a) * 7); ctx.stroke();
+          }
+          ctx.fillStyle = 'rgba(200,200,200,.5)';
+          for (let k = 1; k <= 3; k++) ctx.fillRect(o.x * TS + 24 - Math.sign(l.v) * (24 + k * 8), y + 22 + Math.sin(time * 9 + k) * 4, 4, 4);
+        }
       }
     }
   }
@@ -872,7 +881,7 @@ function render() {
     if (rescuer && deathT > 1.1) banner(rescuer + ' SCHIET TE HULP!', '#99e550', rescuer + ' ' + rescueLine);
     else banner(deathMsg, '#5fcde4', rescuer ? null : 'GEEN REDDERS MEER...');
   }
-  if (state === 'levelup') banner(bannerText, '#99e550', 'LEVEL ' + (level + 1) + ': ALLES GAAT SNELLER');
+  if (state === 'levelup') banner(bannerText, '#99e550', 'LEVEL ' + (level + 1) + ': ALLES GAAT SNELLER. NET ALS ECHT.');
   if (state === 'paused') banner('PAUZE', '#fbf236', 'DRUK OP P OM VERDER TE GAAN');
   if (state === 'title') drawTitle();
   if (state === 'gameover') drawGameOver();
@@ -916,7 +925,7 @@ function drawTitle() {
   }
   txt('<  >  KIES WIE ER LOOPT', W / 2, 360, 15, '#9badb7');
   txt('Steek het huis over, ontwijk de chaos', W / 2, 394, 16, '#e3eefc');
-  txt("en leg vijf baby's in bed.", W / 2, 414, 16, '#e3eefc');
+  txt("en leg vijf baby's in bed. Hoe moeilijk kan het zijn?", W / 2, 414, 16, '#e3eefc');
   txt('PIJLTJES/WASD  P pauze  M geluid  F scherm  S sprites', W / 2, 444, 13, '#9badb7');
 
   txt('TOPSCORES', W / 2, 482, 20, '#99e550');
@@ -932,7 +941,7 @@ function drawGameOver() {
   ctx.fillStyle = 'rgba(15,26,43,.82)'; ctx.fillRect(0, TS, W, ROWS * TS);
   txt('GAME OVER', W / 2, 280, 50, '#5fcde4');
   txt('PUNTEN ' + score, W / 2, 340, 26, '#fbf236');
-  txt('Iedereen is naar huis. Tijd voor een dutje.', W / 2, 384, 16, '#e3eefc');
+  txt('Iedereen is naar huis. Jij ruimt op.', W / 2, 384, 16, '#e3eefc');
   if (!document.getElementById('nameEntry').classList.contains('open') && Math.floor(time * 2) % 2)
     txt('DRUK OP SPATIE', W / 2, 470, 20, '#fff');
 }

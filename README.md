@@ -1,7 +1,7 @@
 # Luierloop: a baby shower arcade game for Eline & Jim
 
 A Frogger-style game, all text in Dutch. Play as Eline or Jim, pushing the stroller across the living room past
-poop diapers, the robot vacuum, the dog and the relatives (oma, opa, tante, oom). Then cross
+poop diapers, the robot vacuum, the bakfiets and the relatives (oma, opa, tante, oom). Then cross
 the bath on nursing pillows, sponges and rubber ducks to put 5 babies to bed.
 
 ## Running it
@@ -48,7 +48,7 @@ napSeconds: 40,                         // more = easier
 
 The game has built-in 8-bit placeholder art. To swap in your own: press **S** on the title screen and drag each
 image onto its card (a flat background is removed automatically), or put transparent PNGs with these names in
-`assets/`: `eline`, `jim`, `diaper`, `vacuum`, `dog`, `oma`, `opa`, `tante`, `oom`, `duck`, `pillow` (3:1),
+`assets/`: `eline`, `jim`, `diaper`, `vacuum`, `bakfiets` (2:1), `oma`, `opa`, `tante`, `oom`, `duck`, `pillow` (3:1),
 `sponge` (2:1), `crib`, `crib_full`, `coffee`, `pacifier`, `bottle`, and tiles `floor`, `rug`, `water`, `wall`, `mat`.
 
 Eline and Jim are drawn **from behind** (they walk up the screen), each in one image together with the stroller
@@ -60,4 +60,4 @@ The music is an original boom-bap beat (A minor, 92 BPM) made in the browser; M 
 ## Backlog
 
 - Write the Gemini (Nano Banana) prompt for a matching sprite set, then import the results.
-- Put the real guest list in `CONFIG.family`.
+
