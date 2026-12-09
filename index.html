@@ -1,0 +1,1141 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luierloop</title>
+<style>
+  html,body{margin:0;height:100%;background:#0f1a2b;color:#fff;font-family:"Courier New",monospace;overflow:hidden;user-select:none}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+  canvas#game{image-rendering:pixelated;image-rendering:crisp-edges;background:#000;box-shadow:0 0 0 4px #5fcde4,0 0 60px #5fcde455;cursor:pointer}
+  .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,18,32,.88);z-index:5}
+  .overlay.open{display:flex}
+  .panel{background:#1b2a44;border:4px solid #5fcde4;padding:22px 26px;max-width:960px;max-height:90vh;overflow:auto;box-shadow:0 0 0 4px #0f1a2b,8px 8px 0 #000}
+  .panel h2{margin:0 0 8px;color:#5fcde4;letter-spacing:2px}
+  .panel p{margin:6px 0 12px;line-height:1.4;color:#e3eefc}
+  button,.btn{font:bold 15px "Courier New",monospace;background:#5fcde4;color:#0f1a2b;border:0;padding:8px 14px;cursor:pointer;box-shadow:3px 3px 0 #000;display:inline-block}
+  button:hover,.btn:hover{background:#fbf236}
+  button.ghost{background:#2f5d9e;color:#fff}
+  input[type=text]{font:bold 26px "Courier New",monospace;background:#0f1a2b;color:#fbf236;border:3px solid #5fcde4;padding:8px 10px;width:320px;text-transform:uppercase}
+  #slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;margin:12px 0}
+  .slot{background:#0f1a2b;border:2px solid #2f5d9e;padding:10px;font-size:13px}
+  .slot.drag{border-color:#fbf236}
+  .slot b{color:#fbf236;font-size:14px}
+  .slot .file{color:#9badb7}
+  .slot canvas{display:block;margin:8px 0;background:repeating-conic-gradient(#24365a 0 25%,#1b2a44 0 50%) 0 0/12px 12px;image-rendering:pixelated}
+  .slot .row{display:flex;gap:6px;flex-wrap:wrap}
+  .slot .row .btn,.slot .row button{font-size:12px;padding:5px 8px}
+  .slot .src{font-size:11px;color:#99e550}
+  #pad{position:fixed;right:18px;bottom:18px;display:none;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,64px);gap:6px;z-index:4}
+  #pad button{font-size:26px;padding:0;opacity:.85}
+  @media (pointer:coarse){#pad{display:grid}}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game"></canvas></div>
+
+<div id="pad">
+  <span></span><button data-d="up">▲</button><span></span>
+  <button data-d="left">◀</button><button data-d="down">▼</button><button data-d="right">▶</button>
+</div>
+
+<!-- Game over / naam invullen -->
+<div id="nameEntry" class="overlay">
+  <div class="panel" style="text-align:center">
+    <h2>GAME OVER</h2>
+    <p id="finalScore" style="font-size:22px;color:#fbf236"></p>
+    <p>Nieuwe topscore. Zet je naam erbij:</p>
+    <form id="nameForm"><input id="nameInput" type="text" maxlength="12" autocomplete="off" spellcheck="false"><br><br>
+      <button type="submit">OPSLAAN</button> <button type="button" class="ghost" id="nameSkip">OVERSLAAN</button></form>
+  </div>
+</div>
+
+<!-- Sprite-studio -->
+<div id="studio" class="overlay">
+  <div class="panel">
+    <h2>SPRITE-STUDIO</h2>
+    <p>Sleep een plaatje uit Gemini op een kaart (of klik <b>Uploaden</b>). Een effen achtergrond wordt automatisch
+       weggehaald, en het plaatje wordt bijgesneden en passend gemaakt. Je uploads blijven bewaard in deze browser.<br>
+       Naar een andere laptop? Klik op <b>PNG opslaan</b> en zet het bestand in de map <code>assets</code> van de game.</p>
+    <div id="slots"></div>
+    <button id="studioClose">KLAAR (Esc)</button>
+    <button id="studioReset" class="ghost">Al mijn uploads verwijderen</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================
+   INSTELLINGEN: pas deze aan voor het feest
+   ===================================================================== */
+const CONFIG = {
+  title:      'LUIERLOOP',
+  subtitle:   'EEN BABYSHOWER-GAME VOOR ELINE & JIM',
+  characters: [ {id:'eline', name:'ELINE'}, {id:'jim', name:'JIM'} ],
+
+  // Iedereen op de babyshower. Ga je dood, dan komt een van hen je redden (= een extra leven).
+  // Elk spel worden er willekeurig 'helpers' namen uit gekozen.
+  family: ['Emiel', 'Sanna', 'Erik', 'Jurriaan', 'Malika', 'Bart', 'Tessa', 'Lotte', 'Paula', 'Rolien', 'Sam',
+           'Leanne', 'Semna', 'Sandy', 'Maria', 'Anke', 'Lisa', 'Olga', 'Lisa', 'Wessel', 'Anouk', 'Benny'],
+  // Speel je Eline, dan kan Jim je ook redden (en andersom). Dat regelt de game zelf.
+  helpers:    3,           // hoeveel redders je per spel krijgt
+  napSeconds: 40,          // seconden per baby voordat hij wakker wordt
+  extraHelperEvery: 5000,  // punten voor een extra redder
+  music:      true,
+};
+
+/* =====================================================================
+   CONSTANTEN
+   ===================================================================== */
+const TS = 48, COLS = 13, ROWS = 13;
+const W = COLS * TS, H = (ROWS + 2) * TS;
+const FY = TS;                       // speelveld begint onder de bovenste HUD-rij
+const CRIBS = [2, 4, 6, 8, 10];      // kolommen van de wiegjes in de bovenste rij
+const HOP = 0.1;
+const RELATIVES = ['oma', 'opa', 'tante', 'oom'];
+
+const cv = document.getElementById('game');
+cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+
+/* =====================================================================
+   SPRITES: ingebouwde 8-bit placeholders (16px per tegel)
+   ===================================================================== */
+const PAL = {k:'#222034',w:'#ffffff',W:'#cbdbfc',s:'#f2c39b',S:'#d9a066',h:'#6b3e26',p:'#8fd3ff',P:'#3b7dd8',
+  b:'#5fcde4',B:'#306082',y:'#fbf236',Y:'#df7126',g:'#9badb7',G:'#595652',n:'#8f563b',N:'#4b2f1f',
+  l:'#99e550',L:'#37946e',r:'#d95763',c:'#eec39a',o:'#ff9e3d',v:'#a884f3',V:'#2f5d9e',
+  j:'#fbe58a',Z:'#d9b44a',O:'#5c6b3a',Q:'#46522c',D:'#24324f'};
+
+function canvasOf(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function fromMap(rows) {
+  const maxLen = Math.max(...rows.map(r => r.length));
+  const w = Math.max(16, maxLen), off = Math.floor((w - maxLen) / 2);
+  const c = canvasOf(w, Math.max(16, rows.length)), g = c.getContext('2d');
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) { const col = PAL[r[x]]; if (col) { g.fillStyle = col; g.fillRect(x + off, y, 1, 1); } } });
+  return c;
+}
+function mk(w, h, fn) {
+  const c = canvasOf(w, h), g = c.getContext('2d');
+  fn((x, y, ww, hh, col) => { g.fillStyle = col; g.fillRect(x, y, ww, hh); });
+  return c;
+}
+
+const BUILTIN = {};
+// Kleine kinderwagen van bovenaf: kap boven, duwstang onder
+const PRAM = fromMapRaw([
+  '.kBBBBBBBBk.',
+  '.BBBBBBBBBB.',
+  'kBBBBBBBBBBk',
+  '.bwwwccwwwb.',
+  '.bwwccccwwb.',
+  'kbwwwwwwwwbk',
+  '.bbbbbbbbbb.',
+  '...gggggg...']);
+function fromMapRaw(rows) {
+  const c = canvasOf(rows[0].length, rows.length), g = c.getContext('2d');
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) { const col = PAL[r[x]]; if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); } } });
+  return c;
+}
+// Ouder van achteren + kinderwagen ervoor, samen in één vakje (24x24 px)
+function withPram(rows) {
+  const c = canvasOf(24, 24), g = c.getContext('2d');
+  g.drawImage(PRAM, 6, 0); g.drawImage(fromMap(rows), 4, 8);
+  return c;
+}
+// Eline: blond, oversized olijfgroen jack, zwarte broek, dikke witte sneakers
+BUILTIN.eline = withPram([
+  '..s..........s..',
+  '..O..jjjjjj..O..',
+  '..O.jjjjjjjj.O..',
+  '..O.jZjjjjZj.O..',
+  '..O.jjjjjjjj.O..',
+  '..OO.jjjjjj.OO..',
+  '...OOOOjjOOOO...',
+  '..OOOOOjjOOOOO..',
+  '..OOOOOZZOOOOO..',
+  '..OOOOOOOOOOOO..',
+  '..QQQQQQQQQQQQ..',
+  '....kkkkkkkk....',
+  '....kkkkkkkk....',
+  '....kkk..kkk....',
+  '...wwww..wwww...',
+  '...wWWw..wWWw...']);
+// Jim: slank, donkerblauwe bomber, beige chino, witte sneakers
+BUILTIN.jim = withPram([
+  '...s........s...',
+  '...D..NNNN..D...',
+  '...D.NNNNNN.D...',
+  '...D.NNNNNN.D...',
+  '...D.sNNNNs.D...',
+  '...DD.ssss.DD...',
+  '....DDDDDDDD....',
+  '....DDDDDDDD....',
+  '....DDDDDDDD....',
+  '....DDDDDDDD....',
+  '....kkkkkkkk....',
+  '.....cccccc.....',
+  '.....cccccc.....',
+  '.....cc..cc.....',
+  '....www..www....',
+  '....wkw..wkw....']);
+BUILTIN.diaper = fromMap([
+  '................',
+  '..l...l...l.....',
+  '.l...l...l......',
+  '..l...l...l.....',
+  '................',
+  '.WwwwwwwwwwwwwW.',
+  '.wwwwwwwwwwwwww.',
+  '.ppwwwwnnwwwwpp.',
+  '..wwwwnnnnwwww..',
+  '..wwwnnNNnnwww..',
+  '...wwwnnnnwww...',
+  '....wwwnnwww....',
+  '.....wwwwww.....',
+  '......wwww......']);
+BUILTIN.vacuum = fromMap([
+  '................',
+  '.....kkkkkk.....',
+  '...kkGGGGGGkk...',
+  '..kGGggggggGGk..',
+  '..kGggggggggGk..',
+  '.kGggggrrggggGk.',
+  '.kGgggrrrrgggGk.',
+  '.kGggggrrggggGk.',
+  '.kGggggggggggGk.',
+  '.kGggggggggggGk.',
+  '..kGggggggggGk..',
+  '..kGGggggggGGk..',
+  '...kkGGGGGGkk...',
+  '.....kkkkkk.....']);
+BUILTIN.dog = fromMap([
+  '................',
+  '................',
+  '...........NN...',
+  '..........nnnN..',
+  '..........nknnnk',
+  '..........nnnnn.',
+  '.n........nnnr..',
+  '..n..nnnnnnnn...',
+  '...nnnnnnnnnn...',
+  '...nnnnnnnnnn...',
+  '...nnwwwwwnnn...',
+  '...nn.....nn....',
+  '...nn.....nn....',
+  '...NN.....NN....']);
+BUILTIN.oma = fromMap([
+  '.....gggggg.....',
+  '....gggggggg....',
+  '...ggssssssgg...',
+  '...gkwksskwkg...',
+  '...gssssssssg...',
+  '....ssrrrrss....',
+  '.....ssssss.....',
+  '...vvvvvvvvvv...',
+  '..vvvwvvvvwvvv..',
+  '..vvvvvvvvvvvv..',
+  '..sVvvvvvvvvVs..',
+  '...VVVVVVVVVV...',
+  '....rrrrrrrr....',
+  '....rrrrrrrr....',
+  '.....ss..ss.....',
+  '....kkk..kkk....']);
+BUILTIN.opa = fromMap([
+  '................',
+  '.....GGGGGG.....',
+  '....GGGGGGGG....',
+  '....gssssssg....',
+  '....skssssks....',
+  '....ssssssss....',
+  '.....sggggs.....',
+  '.....ssssss.....',
+  '...nnnnnnnnnn...',
+  '..nnnnwwwnnnnn..',
+  '..snnnnnnnnnns..',
+  '...nnnnnnnnnn...',
+  '....GGGGGGGG....',
+  '....GGG..GGG....',
+  '....GGG..GGG....',
+  '....kkk..kkk....']);
+BUILTIN.tante = fromMap([
+  '....oooooooo....',
+  '...oooooooooo...',
+  '...oossssssoo...',
+  '...oskssssksoo..',
+  '...ossssssssoo..',
+  '...oossrrssooo..',
+  '....osssssso....',
+  '...LLLLLLLLLL...',
+  '..LLLLLLLLLLLL..',
+  '..sLLLLLLLLLLskk',
+  '...LLLLLLLLLL.kk',
+  '...LLLLLLLLLL...',
+  '....LLLLLLLL....',
+  '.....ss..ss.....',
+  '.....ss..ss.....',
+  '....rrr..rrr....']);
+BUILTIN.oom = fromMap([
+  '................',
+  '.....ssssss.....',
+  '....ssssssss....',
+  '....hskssksh....',
+  '....hssssssh....',
+  '.....shhhhs.....',
+  '......hhhh......',
+  '...rrrrrrrrrr...',
+  '..rrrrrrrrrrrr..',
+  '.rrrrrrrrrrrrrr.',
+  '.srrrrrrrrrrrrs.',
+  'yyrrrrrrrrrrrr..',
+  'yyBBBBBBBBBBBB..',
+  '...BBBB..BBBB...',
+  '...BBBB..BBBB...',
+  '...kkkk..kkkk...']);
+BUILTIN.duck = fromMap([
+  '................',
+  '................',
+  '........yyyy....',
+  '.......yyyyyy...',
+  '.......yykyyyoo.',
+  '.......yyyyyyooo',
+  '........yyyy....',
+  '..y....yyyyy....',
+  '..yyyyyyyyyyy...',
+  '..yyyyyYyyyyyy..',
+  '..yyyyYYyyyyyy..',
+  '...yyyyyyyyyy...',
+  '....yyyyyyyy....']);
+BUILTIN.coffee = fromMap([
+  '................',
+  '....g...g.......',
+  '.....g...g......',
+  '....g...g.......',
+  '................',
+  '...wwwwwwwww....',
+  '...wnnnnnnnw....',
+  '...wwwwwwwwwww..',
+  '...wwwwwwwww..w.',
+  '...wpppppppw..w.',
+  '...wpwwwwwpwww..',
+  '...wpppppppw....',
+  '...wwwwwwwww....',
+  '....wwwwwww.....',
+  '..ggggggggggg...']);
+BUILTIN.pacifier = fromMap([
+  '................',
+  '................',
+  '......pppp......',
+  '.....pP..Pp.....',
+  '.....p....p.....',
+  '.....pP..Pp.....',
+  '......pppp......',
+  '...yyyyyyyyyy...',
+  '...yyyyyyyyyy...',
+  '...yyyyyyyyyy...',
+  '......cccc......',
+  '.....cccccc.....',
+  '.....cccccc.....',
+  '......cccc......']);
+BUILTIN.bottle = fromMap([
+  '................',
+  '.......cc.......',
+  '......cccc......',
+  '.....pppppp.....',
+  '.....wwwwww.....',
+  '.....wbwwww.....',
+  '.....wwwwww.....',
+  '.....wbwwww.....',
+  '.....wwwwww.....',
+  '.....wbwwww.....',
+  '.....wwwwww.....',
+  '.....wwwwww.....',
+  '......wwww......']);
+BUILTIN.pillow = mk(48, 16, p => {
+  p(2, 3, 44, 10, '#306082'); p(1, 4, 46, 8, '#306082');
+  p(3, 4, 42, 8, '#5fcde4'); p(2, 5, 44, 6, '#5fcde4');
+  p(3, 4, 42, 1, '#cbdbfc');
+  for (let x = 5; x < 44; x += 6) { p(x, 6, 2, 2, '#ffffff'); p(x + 3, 9, 1, 1, '#fbf236'); }
+});
+BUILTIN.sponge = mk(32, 16, p => {
+  p(1, 4, 30, 3, '#37946e'); p(2, 3, 28, 1, '#37946e');
+  p(1, 7, 30, 6, '#fbf236'); p(2, 13, 28, 1, '#df7126');
+  for (let x = 4; x < 29; x += 5) { p(x, 8, 2, 2, '#df7126'); p(x + 2, 11, 1, 1, '#df7126'); }
+});
+function crib(full) {
+  return mk(16, 16, p => {
+    p(2, 10, 12, 3, '#ffffff');
+    if (full) {
+      p(3, 8, 10, 4, '#5fcde4'); p(3, 8, 10, 1, '#306082');
+      p(5, 5, 4, 4, '#eec39a'); p(6, 4, 2, 1, '#eec39a');
+      p(5, 6, 1, 1, '#222034'); p(8, 6, 1, 1, '#222034');
+    }
+    p(1, 1, 2, 15, '#8f563b'); p(13, 1, 2, 15, '#8f563b');
+    p(1, 2, 14, 2, '#8f563b'); p(1, 13, 14, 2, '#8f563b');
+    for (const x of [4, 9, 11]) p(x, 4, 1, 9, '#c28569');
+  });
+}
+BUILTIN.crib = crib(false);
+BUILTIN.crib_full = crib(true);
+BUILTIN.floor = mk(16, 16, p => {
+  p(0, 0, 16, 16, '#a8744d'); p(0, 7, 16, 1, '#7a4f33'); p(0, 15, 16, 1, '#7a4f33');
+  p(5, 0, 1, 7, '#7a4f33'); p(12, 8, 1, 7, '#7a4f33'); p(1, 3, 3, 1, '#b98559'); p(7, 11, 3, 1, '#b98559');
+});
+BUILTIN.rug = mk(16, 16, p => {
+  p(0, 0, 16, 16, '#f2d35b'); p(0, 0, 8, 8, '#ffe98a'); p(8, 8, 8, 8, '#ffe98a');
+  p(3, 3, 2, 2, '#fbf236'); p(11, 11, 2, 2, '#fbf236'); p(11, 3, 2, 2, '#5fcde4'); p(3, 11, 2, 2, '#5fcde4');
+});
+BUILTIN.water = mk(16, 16, p => {
+  p(0, 0, 16, 16, '#3f8fd2'); p(1, 4, 5, 1, '#7fc4f0'); p(9, 11, 5, 1, '#7fc4f0');
+  p(12, 2, 2, 2, '#e0f4ff'); p(4, 12, 1, 1, '#e0f4ff');
+});
+BUILTIN.wall = mk(16, 16, p => {
+  p(0, 0, 16, 16, '#fff4c2'); for (const x of [0, 4, 8, 12]) p(x, 0, 2, 14, '#cfe8ff');
+  p(0, 14, 16, 2, '#306082');
+});
+BUILTIN.mat = mk(16, 16, p => {
+  p(0, 0, 16, 16, '#37946e'); p(1, 1, 14, 14, '#4fa96a');
+  for (let i = 0; i < 4; i++) p(2 + i * 4, 7, 2, 2, '#99e550');
+});
+
+/* Sprite-slots: wat Gemini mag vervangen. w = breedte in tegels. */
+const SLOTS = [
+  {id:'eline',     w:1, name:'Eline',              hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje.'},
+  {id:'jim',       w:1, name:'Jim',                hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje.'},
+  {id:'diaper',    w:1, name:'Poepluier',          hint:'Obstakel.'},
+  {id:'vacuum',    w:1, name:'Robotstofzuiger',    hint:'Obstakel.'},
+  {id:'dog',       w:1, name:'De hond',            hint:'Snel obstakel, kijkt naar rechts.'},
+  {id:'oma',       w:1, name:'Oma',                hint:'Familie.'},
+  {id:'opa',       w:1, name:'Opa',                hint:'Familie.'},
+  {id:'tante',     w:1, name:'Tante',              hint:'Familie.'},
+  {id:'oom',       w:1, name:'Oom',                hint:'Familie.'},
+  {id:'duck',      w:1, name:'Badeendje',          hint:'Drijft, kijkt naar rechts.'},
+  {id:'pillow',    w:3, name:'Voedingskussen',     hint:'Vlot, 3 tegels breed.'},
+  {id:'sponge',    w:2, name:'Badspons',           hint:'Vlot, 2 tegels breed.'},
+  {id:'crib',      w:1, name:'Leeg wiegje',        hint:'Doel bovenaan.'},
+  {id:'crib_full', w:1, name:'Wiegje met baby',    hint:'Doel, gevuld.'},
+  {id:'coffee',    w:1, name:'Koffie',             hint:'Bonus: +100 en +10 sec.'},
+  {id:'pacifier',  w:1, name:'Speen',              hint:'Bonus in een wiegje: +200.'},
+  {id:'bottle',    w:1, name:'Flesje',             hint:'Icoon voor je redders.'},
+  {id:'floor',     w:1, tile:true, name:'Vloertegel',    hint:'Naadloos.'},
+  {id:'rug',       w:1, tile:true, name:'Speelkleed',    hint:'Veilige middenrij.'},
+  {id:'water',     w:1, tile:true, name:'Badwater',      hint:'Naadloos.'},
+  {id:'wall',      w:1, tile:true, name:'Behang',        hint:'Bovenste rij.'},
+  {id:'mat',       w:1, tile:true, name:'Deurmat',       hint:'Onderste rijen.'},
+];
+const SLOT = Object.fromEntries(SLOTS.map(s => [s.id, s]));
+
+const files = {};   // plaatjes uit de map assets/
+const custom = {};  // plaatjes uit de sprite-studio (localStorage)
+const STORE_SPR = 'luierloop_sprites_v1';
+
+SLOTS.forEach(s => {
+  const img = new Image();
+  img.onload = () => { files[s.id] = img; refreshStudio(); };
+  img.src = 'assets/' + s.id + '.png';
+});
+function loadCustom() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(STORE_SPR) || '{}'); } catch (e) {}
+  for (const id in saved) { const img = new Image(); img.onload = () => { custom[id] = img; refreshStudio(); }; img.src = saved[id]; }
+}
+loadCustom();
+
+function spr(id) { return custom[id] || files[id] || BUILTIN[id]; }
+function sprSource(id) { return custom[id] ? 'jouw upload' : files[id] ? 'assets/' + id + '.png' : 'ingebouwd'; }
+
+function draw(id, x, y, w, h, flip, alpha) {
+  const im = spr(id); if (!im) return;
+  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  let dw = w, dh = h, dx = x, dy = y;
+  if (!(SLOT[id] && SLOT[id].tile)) {
+    const s = Math.min(w / iw, h / ih); dw = iw * s; dh = ih * s; dx = x + (w - dw) / 2; dy = y + (h - dh) / 2;
+  }
+  ctx.save();
+  if (alpha != null) ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = !(im instanceof HTMLCanvasElement);
+  if (flip) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0, dw, dh); }
+  else ctx.drawImage(im, dx, dy, dw, dh);
+  ctx.restore();
+}
+
+/* =====================================================================
+   GELUID: kleine chiptune-synth, geen bestanden nodig
+   ===================================================================== */
+let AC = null, master = null, musicGain = null, muted = false, musicTimer = null;
+function initAudio() {
+  if (AC) { AC.resume(); return; }
+  try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  master = AC.createGain(); master.gain.value = muted ? 0 : 0.5; master.connect(AC.destination);
+  musicGain = AC.createGain(); musicGain.gain.value = CONFIG.music ? 0.35 : 0; musicGain.connect(master);
+  startMusic();
+}
+function tone(f, d, type = 'square', vol = 0.15, slide = null, when = 0, dest = null) {
+  if (!AC) return;
+  const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + d);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+  o.connect(g); g.connect(dest || master); o.start(t); o.stop(t + d + 0.03);
+}
+function noise(d, vol = 0.25, from = 3000, to = 200) {
+  if (!AC) return;
+  const len = Math.floor(AC.sampleRate * d), buf = AC.createBuffer(1, len, AC.sampleRate), data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), t = AC.currentTime;
+  s.buffer = buf; f.type = 'lowpass'; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + d);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t);
+}
+const SFX = {
+  hop:    () => tone(480, 0.06, 'square', 0.08, 720),
+  squish: () => { tone(220, 0.3, 'sawtooth', 0.15, 50); noise(0.25, 0.15, 900, 100); },
+  splash: () => noise(0.5, 0.3, 4000, 150),
+  cry:    () => { for (let i = 0; i < 3; i++) tone(700, 0.22, 'sawtooth', 0.1, 950, i * 0.24); },
+  bonk:   () => tone(160, 0.2, 'square', 0.2, 80),
+  bark:   () => { tone(300, 0.08, 'sawtooth', 0.2, 180); tone(320, 0.08, 'sawtooth', 0.2, 190, 0.14); },
+  crib:   () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 'square', 0.1, null, i * 0.08)),
+  pickup: () => { tone(880, 0.08, 'square', 0.1); tone(1320, 0.12, 'square', 0.1, null, 0.08); },
+  level:  () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.15, 'square', 0.1, null, i * 0.11)),
+  over:   () => [523, 440, 349, 262].forEach((f, i) => tone(f, 0.3, 'triangle', 0.2, null, i * 0.25)),
+  rescue: () => [392, 523, 659, 784].forEach((f, i) => tone(f, 0.1, 'square', 0.1, null, i * 0.07)),
+  select: () => tone(660, 0.06, 'square', 0.08),
+};
+function sfx(name) { if (AC) SFX[name](); }
+/* Muziek: eigen boom-bap beat in A-mineur, 92 BPM (kick, snare, hihat, bas, synth-stabs, fluitlead) */
+let NOISE = null;
+function noiseBuf() {
+  if (NOISE) return NOISE;
+  NOISE = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+  const d = NOISE.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return NOISE;
+}
+function env(t, d, vol) { const g = AC.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d); g.connect(musicGain); return g; }
+function kick(t) {
+  const o = AC.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.16);
+  o.connect(env(t, 0.32, 1.0)); o.start(t); o.stop(t + 0.34);
+}
+function hit(t, d, vol, type, freq) {
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(); s.buffer = noiseBuf();
+  f.type = type; f.frequency.value = freq; s.connect(f); f.connect(env(t, d, vol));
+  s.start(t, Math.random() * 0.5); s.stop(t + d + 0.02);
+}
+function snare(t) { hit(t, 0.2, 0.55, 'bandpass', 1800); const o = AC.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(200, t); o.connect(env(t, 0.1, 0.3)); o.start(t); o.stop(t + 0.12); }
+function synth(t, f, d, vol, type, cutoff) {
+  const o = AC.createOscillator(), lp = AC.createBiquadFilter();
+  o.type = type; o.frequency.setValueAtTime(f, t); lp.type = 'lowpass'; lp.frequency.value = cutoff;
+  o.connect(lp); lp.connect(env(t, d, vol)); o.start(t); o.stop(t + d + 0.02);
+}
+const hz = m => 440 * Math.pow(2, (m - 69) / 12);          // MIDI-noot naar Hz
+const CHORDS = [[57, 60, 64], [57, 60, 64], [53, 57, 60], [52, 56, 59]];   // Am Am F E
+const BASSLINE = [0, null, null, 0, null, null, 12, null, 0, null, 0, null, null, 7, null, 10];
+const LEAD = {2: [[0, 76], [3, 74], [6, 72], [8, 74], [11, 69]], 3: [[0, 71], [3, 72], [6, 71], [10, 68]]};
+function startMusic() {
+  const step = 60 / 92 / 4; let i = 0, next = AC.currentTime + 0.15;
+  clearInterval(musicTimer);
+  musicTimer = setInterval(() => {
+    while (next < AC.currentTime + 0.3) {
+      const s = i % 16, bar = Math.floor(i / 16) % 4, t = next, chord = CHORDS[bar];
+      if (s === 0 || s === 7 || s === 10 || (bar % 2 && s === 3)) kick(t);
+      if (s === 4 || s === 12) snare(t);
+      if (s % 2 === 0) hit(t, 0.04, s % 4 === 2 ? 0.16 : 0.09, 'highpass', 8000);
+      if (s === 14) hit(t, 0.18, 0.1, 'highpass', 7000);
+      const b = BASSLINE[s];
+      if (b != null) synth(t, hz(chord[0] - 12 + b), step * 2.2, 0.45, 'sawtooth', 380);
+      if (s === 2 || s === 9) chord.forEach(m => synth(t, hz(m), 0.16, 0.06, 'sawtooth', 1600));
+      const lead = (LEAD[bar] || []).find(n => n[0] === s);
+      if (lead && Math.floor(i / 64) % 2) synth(t, hz(lead[1]), step * 2.5, 0.07, 'square', 2400);
+      next += step; i++;
+    }
+  }, 50);
+}
+function toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.5; }
+
+/* =====================================================================
+   BANEN
+   Rij 0: wiegjes · 1-5: bad · 6: speelkleed (veilig) · 7-10: huiskamer · 11-12: deurmat (veilig)
+   ===================================================================== */
+const LANE_DEFS = [
+  {row:1,  kind:'pillow', w:3, v: 1.0, n:3, loop:18, water:true},
+  {row:2,  kind:'duck',   w:3, v:-1.4, n:3, loop:16, water:true, dive:true},
+  {row:3,  kind:'sponge', w:2, v: 1.8, n:4, loop:17, water:true},
+  {row:4,  kind:'pillow', w:3, v:-1.1, n:3, loop:18, water:true},
+  {row:5,  kind:'duck',   w:2, v: 1.3, n:4, loop:16, water:true, dive:true},
+  {row:7,  kind:'family', w:1, v: 0.8, n:4, loop:16},
+  {row:8,  kind:'dog',    w:1, v:-2.2, n:2, loop:15},
+  {row:9,  kind:'vacuum', w:1, v: 1.5, n:3, loop:16},
+  {row:10, kind:'diaper', w:1, v:-1.0, n:4, loop:15},
+];
+let lanes = [], laneByRow = {};
+function buildLanes(level) {
+  const mult = 0.9 + 0.15 * (level - 1);
+  lanes = LANE_DEFS.map(d => {
+    const off = d.loop - COLS, jitter = Math.random() * 0.8;
+    const fam = [...RELATIVES].sort(() => Math.random() - 0.5);
+    const objs = [];
+    for (let i = 0; i < d.n; i++) {
+      const o = {x: -off + i * d.loop / d.n + (i ? jitter : 0), w: d.w, kind: d.kind === 'family' ? fam[i % 4] : d.kind};
+      if (d.dive && (i === 0 || (level >= 3 && i === 2))) o.diveT = Math.random() * 7;
+      objs.push(o);
+    }
+    return {...d, v: d.v * mult, off, objs};
+  });
+  laneByRow = Object.fromEntries(lanes.map(l => [l.row, l]));
+}
+function updateLanes(dt) {
+  for (const l of lanes) for (const o of l.objs) {
+    o.x += l.v * dt;
+    if (o.x >= COLS) o.x -= l.loop; else if (o.x < -l.off) o.x += l.loop;
+    if (o.diveT != null) o.diveT += dt;
+  }
+}
+const divePhase = o => o.diveT == null ? 0 : o.diveT % 7;
+const standable = o => { const ph = divePhase(o); return ph < 5.0 || ph > 6.6; };
+
+/* =====================================================================
+   TEKSTEN
+   ===================================================================== */
+const DEATH = {
+  diaper:  ['CODE BRUIN.', 'DIE LUIER WAS NOG NIET LEEG.', 'MIDDEN IN DE POEP. LETTERLIJK.'],
+  vacuum:  ['DE ROBOTSTOFZUIGER WINT.', 'OPGEZOGEN.', 'DE STOFZUIGER HAD VOORRANG.'],
+  dog:     ['DE HOND WIL SPELEN.', 'OMVERGELOPEN DOOR DE HOND.', 'DE HOND WAS JALOERS.'],
+  oma:     ['OMA WEET HET BETER.', '"BIJ ONS VROEGER..."', 'OMA HEEFT NOG WAT TIPS.'],
+  opa:     ['OPA HEEFT EEN VERHAAL.', 'OPA BEGINT OVER VROEGER.', 'OPA WIL EVEN EEN BAKKIE DOEN.'],
+  tante:   ['TANTE WIL EERST NOG EEN FOTO.', '"MAG IK HEM EVEN VASTHOUDEN?"', 'TANTE MAAKT EEN STORY.'],
+  oom:     ['OOM HEEFT WEER EEN GRAP.', '"EN, AL GESLAPEN?" NEE.', 'OOM WIL EEN BIERTJE DOEN.'],
+  water:   ['PLONS.', 'DAN MAAR IN BAD.', 'NAT PAK.'],
+  drift:   ['WEGGEDREVEN.'],
+  timeout: ['DE BABY IS WAKKER. SUCCES.', 'SLAAPRAAM GEMIST.'],
+  wall:    ['AU. DAT IS GEEN WIEGJE.'],
+  taken:   ['BEZET. DAAR LIGT AL EEN BABY.'],
+};
+const RESCUE = [
+  'NEEMT DE BABY EVEN OVER.', 'KOMT MET KOFFIE.', 'VEEGT JE SCHOEN SCHOON.', 'HEEFT EEN SCHONE LUIER BIJ ZICH.',
+  'DOET DE NACHTVOEDING.', 'ZET JE WEER OP JE BENEN.', 'NEEMT DE HOND MEE NAAR BUITEN.', 'ZEGT DAT JE HET GOED DOET.',
+  'STUURT IEDEREEN EVEN WEG.', 'BRENGT EEN STROOPWAFEL.',
+];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* =====================================================================
+   SPELSTATUS
+   ===================================================================== */
+let state = 'title', level = 1, score = 0, nextHelper = 0, charIdx = 0;
+let px = 6, row = 12, bestRow = 12, napLeft = 40, hop = 0, hopFromX = 6, hopFromRow = 12;
+let filled = [false, false, false, false, false];
+let helpers = [], helperPool = [];
+let safeT = 0, deathT = 0, deathDur = 0, deathMsg = '', deathCause = '', rescuer = null, rescueLine = '', rescueSprite = 'oma';
+let bannerT = 0, bannerText = '';
+let popups = [], coffee = null, pacifier = null, bonusTimer = 8, time = 0, pausedFrom = null;
+
+const STORE_SCORES = 'luierloop_scores_v1';
+let scores = [];
+try { scores = JSON.parse(localStorage.getItem(STORE_SCORES) || '[]'); } catch (e) { scores = []; }
+const hiScore = () => Math.max(score, scores.length ? scores[0].score : 0);
+const player = () => CONFIG.characters[charIdx];
+
+function drawHelperName() {
+  if (!helperPool.length) {
+    const partner = CONFIG.characters.filter((c, i) => i !== charIdx).map(c => c.name);
+    helperPool = shuffle([...CONFIG.family, ...partner]);
+  }
+  return String(helperPool.pop()).toUpperCase();
+}
+function newGame() {
+  level = 1; score = 0; nextHelper = CONFIG.extraHelperEvery;
+  helperPool = []; helpers = [];
+  for (let i = 0; i < CONFIG.helpers; i++) helpers.push(drawHelperName());
+  filled = [false, false, false, false, false]; coffee = pacifier = null; bonusTimer = 8; popups = [];
+  buildLanes(level); resetPlayer(); state = 'play';
+}
+function resetPlayer() {
+  px = 6; row = 12; bestRow = 12; napLeft = CONFIG.napSeconds; hop = 0; safeT = 0; hopFromX = px; hopFromRow = row;
+}
+function addScore(n) {
+  score += n;
+  if (CONFIG.extraHelperEvery && score >= nextHelper) {
+    nextHelper += CONFIG.extraHelperEvery;
+    const n2 = drawHelperName(); helpers.push(n2); sfx('rescue');
+    popup(n2 + ' KOMT OOK LANGS!', 6, 6, '#99e550');
+  }
+}
+function popup(text, x, r, color = '#fbf236') { popups.push({text, x, r, t: 1.4, color}); }
+
+
+function move(dx, dy) {
+  if (state !== 'play' || hop > 0) return;
+  const nr = row + dy, nx = px + dx;
+  if (nr > ROWS - 1 || nr < 0) return;
+  if (nx < -0.3 || nx > COLS - 0.7) return;
+  hopFromX = px; hopFromRow = row; hop = HOP;
+  px = nx; row = nr;
+  if (row >= 6) px = Math.round(px);
+  sfx('hop');
+  if (row < bestRow) { bestRow = row; addScore(10); }
+  if (row === 0) reachTop();
+}
+function reachTop() {
+  const i = CRIBS.findIndex(c => Math.abs(px - c) < 0.5);
+  if (i < 0) return die('wall');
+  if (filled[i]) return die('taken');
+  filled[i] = true; px = CRIBS[i];
+  const pts = 50 + Math.floor(napLeft) * 10;
+  addScore(pts);
+  popup('SLAAP LEKKER! +' + pts, CRIBS[i], 1);
+  if (pacifier && pacifier.slot === i) { addScore(200); popup('SPEEN +200', CRIBS[i], 2, '#5fcde4'); pacifier = null; }
+  sfx('crib');
+  if (filled.every(Boolean)) {
+    addScore(1000); sfx('level');
+    bannerText = "ALLE BABY'S SLAPEN!"; bannerT = 2.5; state = 'levelup';
+  } else resetPlayer();
+}
+function die(cause) {
+  if (state !== 'play') return;
+  state = 'dying'; deathT = 0; deathCause = cause; deathMsg = pick(DEATH[cause] || DEATH.wall);
+  rescuer = helpers.length ? helpers[0] : null;
+  rescueLine = pick(RESCUE); rescueSprite = pick(RELATIVES);
+  deathDur = rescuer ? 3.2 : 1.8;
+  if (cause === 'water' || cause === 'drift') sfx('splash');
+  else if (cause === 'timeout') sfx('cry');
+  else if (cause === 'wall' || cause === 'taken') sfx('bonk');
+  else if (cause === 'dog') sfx('bark');
+  else sfx('squish');
+  if (rescuer) setTimeout(() => state === 'dying' && sfx('rescue'), 1300);
+}
+function afterDeath() {
+  if (!rescuer) return gameOver();
+  // Gered: je blijft op dezelfde rij staan en bent even onkwetsbaar.
+  helpers.shift();
+  napLeft = CONFIG.napSeconds; hop = 0; safeT = 2;
+  if (row === 0) row = 1;
+  px = Math.max(0, Math.min(COLS - 1, px));
+  const lane = laneByRow[row];
+  if (lane && lane.water) {                       // zet je op het dichtstbijzijnde vlot
+    const vis = lane.objs.filter(o => o.x + o.w / 2 > 0.5 && o.x + o.w / 2 < COLS - 0.5);
+    const best = (vis.filter(standable).length ? vis.filter(standable) : vis)
+      .sort((a, b) => Math.abs(a.x + a.w / 2 - px - 0.5) - Math.abs(b.x + b.w / 2 - px - 0.5))[0];
+    if (best) { if (best.diveT != null) best.diveT = 0; px = Math.max(0, Math.min(COLS - 1, best.x + best.w / 2 - 0.5)); }
+    else row = 6;
+  } else px = Math.round(px);
+  hopFromX = px; hopFromRow = row; state = 'play';
+}
+function nextLevel() {
+  level++; filled = [false, false, false, false, false]; pacifier = null;
+  buildLanes(level); resetPlayer(); state = 'play';
+  popup('LEVEL ' + level, 6, 6, '#99e550');
+}
+function gameOver() {
+  state = 'gameover'; sfx('over');
+  const qualifies = score > 0 && (scores.length < 10 || score > scores[scores.length - 1].score);
+  if (qualifies) setTimeout(openNameEntry, 900);
+}
+
+function update(dt) {
+  time += dt;
+  popups.forEach(p => p.t -= dt); popups = popups.filter(p => p.t > 0);
+  if (state === 'paused') return;
+  updateLanes(dt);
+  if (state === 'play') updatePlay(dt);
+  else if (state === 'dying') { deathT += dt; if (deathT >= deathDur) afterDeath(); }
+  else if (state === 'levelup') { bannerT -= dt; if (bannerT <= 0) nextLevel(); }
+}
+function hitInRow(r) {
+  const lane = laneByRow[r];
+  if (!lane || lane.water) return null;
+  for (const o of lane.objs) if (px + 0.7 > o.x + 0.22 && px + 0.3 < o.x + o.w - 0.22) return o.kind;
+  return null;
+}
+function updatePlay(dt) {
+  if (hop > 0) hop = Math.max(0, hop - dt);
+  if (safeT > 0) safeT = Math.max(0, safeT - dt);
+  napLeft -= dt;
+  if (napLeft <= 0) { napLeft = 0; return die('timeout'); }
+
+  bonusTimer -= dt;
+  if (bonusTimer <= 0) {
+    bonusTimer = 9 + Math.random() * 8;
+    const free = [0, 1, 2, 3, 4].filter(i => !filled[i]);
+    if (Math.random() < 0.5 || !free.length) coffee = {col: Math.floor(Math.random() * COLS), t: 8};
+    else pacifier = {slot: pick(free), t: 8};
+  }
+  if (coffee && (coffee.t -= dt) <= 0) coffee = null;
+  if (pacifier && (pacifier.t -= dt) <= 0) pacifier = null;
+
+  const lane = laneByRow[row];
+  if (lane && lane.water) {
+    const c = px + 0.5;
+    const on = lane.objs.find(o => standable(o) && c >= o.x - 0.05 && c <= o.x + o.w + 0.05);
+    if (!on) { if (safeT <= 0) return die('water'); }
+    else px += lane.v * dt;
+    if (px < -0.45 || px > COLS - 0.55) { if (safeT > 0) px = Math.max(0, Math.min(COLS - 1, px)); else return die('drift'); }
+  } else if (safeT <= 0) {
+    const hit = hitInRow(row);
+    if (hit) return die(hit);
+  }
+  if (row === 6 && coffee && Math.round(px) === coffee.col) {
+    addScore(100); napLeft = Math.min(CONFIG.napSeconds, napLeft + 10);
+    popup('KOFFIE! +100 +10 SEC', coffee.col, 6, '#fbf236'); coffee = null; sfx('pickup');
+  }
+}
+
+/* =====================================================================
+   TEKENEN
+   ===================================================================== */
+function txt(s, x, y, size, color = '#fff', align = 'center') {
+  ctx.font = `bold ${size}px "Courier New", monospace`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#000'; ctx.fillText(s, x + 3, y + 3);
+  ctx.fillStyle = color; ctx.fillText(s, x, y);
+}
+function fitSize(s, size, maxW) {
+  ctx.font = `bold ${size}px "Courier New", monospace`;
+  while (size > 12 && ctx.measureText(s).width > maxW) { size -= 1; ctx.font = `bold ${size}px "Courier New", monospace`; }
+  return size;
+}
+function tileFor(r) { return r === 0 ? 'wall' : r <= 5 ? 'water' : r === 6 ? 'rug' : r <= 10 ? 'floor' : 'mat'; }
+
+// Ouder met kinderwagen ervoor: één sprite, één vakje.
+function drawParent(id, x, y, size, _unused, alpha) { draw(id, x, y, size, size, false, alpha); }
+
+function render() {
+  ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, W, H);
+
+  for (let r = 0; r < ROWS; r++) {
+    const id = tileFor(r), y = FY + r * TS;
+    if (id === 'water') continue;
+    for (let c = 0; c < COLS; c++) draw(id, c * TS, y, TS, TS);
+  }
+  ctx.save(); ctx.beginPath(); ctx.rect(0, FY + TS, W, 5 * TS); ctx.clip();
+  const sh = (time * 10) % TS;
+  for (let r = 1; r <= 5; r++) for (let c = -1; c <= COLS; c++) draw('water', c * TS + (r % 2 ? sh : -sh), FY + r * TS, TS, TS);
+  ctx.restore();
+
+  CRIBS.forEach((c, i) => {
+    draw(filled[i] ? 'crib_full' : 'crib', c * TS, FY, TS, TS);
+    if (filled[i] && Math.floor(time * 2 + i) % 2) txt('z', c * TS + 40, FY + 8, 16, '#fff');
+    if (pacifier && pacifier.slot === i && !filled[i]) draw('pacifier', c * TS + 8, FY + 8 + Math.sin(time * 6) * 3, 32, 32);
+  });
+
+  for (const l of lanes) {
+    const y = FY + l.row * TS, flip = l.v < 0;
+    for (const o of l.objs) {
+      if (l.kind === 'duck') {
+        const ph = divePhase(o);
+        if (ph >= 5.0 && ph <= 6.6) {
+          ctx.fillStyle = '#e0f4ff';
+          for (let k = 0; k < o.w; k++) { const bx = (o.x + k) * TS; ctx.fillRect(bx + 14, y + 26 + Math.sin(time * 8 + k) * 3, 6, 6); ctx.fillRect(bx + 28, y + 18 + Math.cos(time * 7 + k) * 3, 4, 4); }
+          continue;
+        }
+        const sink = ph > 4.3 && ph < 5.0 ? (ph - 4.3) / 0.7 : ph > 6.6 ? 1 - (ph - 6.6) / 0.4 : 0;
+        const warn = ph > 3.6 && ph < 5.0 && Math.floor(time * 8) % 2;
+        for (let k = 0; k < o.w; k++) draw('duck', (o.x + k) * TS, y + sink * 18, TS, TS, flip, warn ? 0.55 : 1 - sink * 0.5);
+      } else {
+        const bob = l.kind === 'family' ? Math.abs(Math.sin(time * 6 + o.x)) * -3 : 0;
+        draw(o.kind, o.x * TS, y + bob, o.w * TS, TS, flip && !RELATIVES.includes(o.kind));
+      }
+    }
+  }
+
+  if (coffee) draw('coffee', coffee.col * TS + 6, FY + 6 * TS + 6 + Math.sin(time * 5) * 2, 36, 36, false, coffee.t < 2 && Math.floor(time * 8) % 2 ? 0.3 : 1);
+
+  if (state === 'play' || state === 'dying' || state === 'paused') {
+    const k = 1 - hop / HOP;
+    const vx = hop > 0 ? hopFromX + (px - hopFromX) * k : px;
+    const vr = hop > 0 ? hopFromRow + (row - hopFromRow) * k : row;
+    const lift = hop > 0 ? Math.sin(k * Math.PI) * 8 : 0;
+    const x = vx * TS, y = FY + vr * TS - lift, id = player().id, carried = false;
+    if (state === 'dying') {
+      const wet = deathCause === 'water' || deathCause === 'drift';
+      if (wet) {
+        const t = Math.min(1, deathT / 1.2);
+        ctx.strokeStyle = '#e0f4ff'; ctx.lineWidth = 4;
+        for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x + 24, y + 24, 6 + (deathT * 25 + i * 10) % 30, 0, Math.PI * 2); ctx.stroke(); }
+        if (t < 0.3) drawParent(id, x, y + t * 40, TS, carried, 1 - t * 3);
+      } else {
+        if (deathT > 1.1 || Math.floor(time * 10) % 2) drawParent(id, x, y, TS, carried);
+        if (deathT < 1.1) for (let i = 0; i < 5; i++) { const a = time * 4 + i * 1.256; txt('*', x + 24 + Math.cos(a) * 26, y + 8 + Math.sin(a) * 8, 18, '#fbf236'); }
+      }
+      if (rescuer && deathT > 1.1) {           // redder komt aanlopen
+        const k2 = Math.min(1, (deathT - 1.1) / 0.8), fromLeft = vx > 5;
+        const tx = fromLeft ? x - TS : x + TS, sx = fromLeft ? -TS : W;
+        const hx = sx + (tx - sx) * k2, hb = k2 < 1 ? Math.abs(Math.sin(deathT * 14)) * -5 : 0;
+        draw(rescueSprite, hx, y + hb, TS, TS);
+        if (k2 >= 1) txt('<3', (hx + x) / 2 + 24, y - 10 - (deathT * 10) % 10, 16, '#5fcde4');
+      }
+    } else if (safeT <= 0 || Math.floor(time * 12) % 2) drawParent(id, x, y, TS, carried);
+  }
+
+  for (const p of popups) txt(p.text, Math.min(W - 140, Math.max(140, p.x * TS + 24)), FY + p.r * TS + 24 - (1.4 - p.t) * 30, 18, p.color);
+
+  drawHud();
+
+  if (state === 'dying') {
+    if (rescuer && deathT > 1.1) banner(rescuer + ' SCHIET TE HULP!', '#99e550', rescuer + ' ' + rescueLine);
+    else banner(deathMsg, '#5fcde4', rescuer ? null : 'GEEN REDDERS MEER...');
+  }
+  if (state === 'levelup') banner(bannerText, '#99e550', 'LEVEL ' + (level + 1) + ': ALLES GAAT SNELLER');
+  if (state === 'paused') banner('PAUZE', '#fbf236', 'DRUK OP P OM VERDER TE GAAN');
+  if (state === 'title') drawTitle();
+  if (state === 'gameover') drawGameOver();
+}
+
+function drawHud() {
+  ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, W, TS); ctx.fillRect(0, FY + ROWS * TS, W, TS);
+  txt('PUNTEN ' + String(score).padStart(6, '0'), 12, 25, 18, '#fff', 'left');
+  txt('RECORD ' + String(hiScore()).padStart(6, '0'), W / 2 + 40, 25, 18, '#fbf236');
+  txt('LEVEL ' + level, W - 12, 25, 18, '#99e550', 'right');
+
+  const by = FY + ROWS * TS;
+  txt('HULP', 10, by + 25, 16, '#fff', 'left');
+  const n = state === 'title' ? CONFIG.helpers : helpers.length;
+  for (let i = 0; i < Math.min(n, 7); i++) draw('bottle', 52 + i * 28, by + 8, 32, 32);
+  txt('DUTJE', 296, by + 25, 16, '#fff', 'left');
+  const bw = 250, bx = 360, frac = state === 'title' ? 1 : napLeft / CONFIG.napSeconds;
+  ctx.fillStyle = '#000'; ctx.fillRect(bx, by + 14, bw, 20);
+  ctx.fillStyle = frac > 0.5 ? '#99e550' : frac > 0.25 ? '#fbf236' : (Math.floor(time * 6) % 2 ? '#d95763' : '#5fcde4');
+  ctx.fillRect(bx + 3, by + 17, (bw - 6) * frac, 14);
+}
+
+function banner(text, color, sub) {
+  ctx.fillStyle = 'rgba(15,26,43,.88)'; ctx.fillRect(0, FY + 5.5 * TS, W, sub ? 2.4 * TS : 2 * TS);
+  ctx.fillStyle = color; ctx.fillRect(0, FY + 5.5 * TS, W, 4);
+  txt(text, W / 2, FY + 6.5 * TS, fitSize(text, 30, W - 30), color);
+  if (sub) txt(sub, W / 2, FY + 7.3 * TS, fitSize(sub, 16, W - 30), '#fff');
+}
+
+const PORTRAITS = () => CONFIG.characters.map((c, i) => ({x: W / 2 + (i - (CONFIG.characters.length - 1) / 2) * 200, c, i}));
+function drawTitle() {
+  ctx.fillStyle = 'rgba(15,26,43,.85)'; ctx.fillRect(0, TS, W, ROWS * TS);
+  txt(CONFIG.title, W / 2, 104, fitSize(CONFIG.title, 52, W - 40), '#fbf236');
+  txt(CONFIG.subtitle, W / 2, 146, fitSize(CONFIG.subtitle, 17, W - 30), '#5fcde4');
+
+  for (const p of PORTRAITS()) {
+    const sel = p.i === charIdx, size = 60, bob = sel ? Math.sin(time * 5) * 3 : 0;
+    if (sel) { ctx.strokeStyle = Math.floor(time * 4) % 2 ? '#5fcde4' : '#fbf236'; ctx.lineWidth = 4; ctx.strokeRect(p.x - 62, 168, 124, 168); }
+    drawParent(p.c.id, p.x - 56, 186 + bob, 112, false, sel ? 1 : 0.45);
+    txt(p.c.name, p.x, 316, 22, sel ? '#fff' : '#9badb7');
+  }
+  txt('<  >  KIES WIE ER LOOPT', W / 2, 360, 15, '#9badb7');
+  txt('Steek het huis over, ontwijk de chaos', W / 2, 394, 16, '#e3eefc');
+  txt("en leg vijf baby's in bed.", W / 2, 414, 16, '#e3eefc');
+  txt('PIJLTJES/WASD  P pauze  M geluid  F scherm  S sprites', W / 2, 444, 13, '#9badb7');
+
+  txt('TOPSCORES', W / 2, 482, 20, '#99e550');
+  if (!scores.length) txt('Nog geen scores. Wie durft?', W / 2, 514, 16, '#e3eefc');
+  scores.slice(0, 5).forEach((s, i) => {
+    const y = 512 + i * 24;
+    txt((i + 1) + '. ' + s.name, 150, y, 17, i === 0 ? '#fbf236' : '#fff', 'left');
+    txt(String(s.score).padStart(6, '0'), W - 150, y, 17, i === 0 ? '#fbf236' : '#fff', 'right');
+  });
+  if (Math.floor(time * 2) % 2) txt('SPATIE OF KLIK OM TE STARTEN', W / 2, 648, 20, '#fff');
+}
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(15,26,43,.82)'; ctx.fillRect(0, TS, W, ROWS * TS);
+  txt('GAME OVER', W / 2, 280, 50, '#5fcde4');
+  txt('PUNTEN ' + score, W / 2, 340, 26, '#fbf236');
+  txt('Iedereen is naar huis. Tijd voor een dutje.', W / 2, 384, 16, '#e3eefc');
+  if (!document.getElementById('nameEntry').classList.contains('open') && Math.floor(time * 2) % 2)
+    txt('DRUK OP SPATIE', W / 2, 470, 20, '#fff');
+}
+
+/* =====================================================================
+   SCOREBORD
+   ===================================================================== */
+const nameEntry = document.getElementById('nameEntry'), nameInput = document.getElementById('nameInput');
+function openNameEntry() {
+  if (state !== 'gameover') return;
+  document.getElementById('finalScore').textContent = 'PUNTEN ' + score;
+  nameInput.value = localStorage.getItem('luierloop_lastname') || '';
+  nameEntry.classList.add('open'); setTimeout(() => nameInput.focus(), 50);
+}
+function closeNameEntry(save) {
+  if (save) {
+    const name = (nameInput.value.trim() || 'ANONIEM').toUpperCase().slice(0, 12);
+    try { localStorage.setItem('luierloop_lastname', name); } catch (e) {}
+    scores.push({name, score, level, as: player().id}); scores.sort((a, b) => b.score - a.score); scores = scores.slice(0, 10);
+    try { localStorage.setItem(STORE_SCORES, JSON.stringify(scores)); } catch (e) {}
+  }
+  nameEntry.classList.remove('open'); state = 'title'; cv.focus();
+}
+document.getElementById('nameForm').addEventListener('submit', e => { e.preventDefault(); closeNameEntry(true); });
+document.getElementById('nameSkip').addEventListener('click', () => closeNameEntry(false));
+
+/* =====================================================================
+   SPRITE-STUDIO: Gemini-plaatjes uploaden, achtergrond automatisch weg
+   ===================================================================== */
+const studio = document.getElementById('studio'), slotsEl = document.getElementById('slots');
+function openStudio() { studio.classList.add('open'); buildStudio(); }
+function closeStudio() { studio.classList.remove('open'); cv.focus(); }
+document.getElementById('studioClose').onclick = closeStudio;
+document.getElementById('studioReset').onclick = () => {
+  if (!confirm('Alle plaatjes die je hier hebt geüpload verwijderen? (Plaatjes in de map assets blijven staan.)')) return;
+  localStorage.removeItem(STORE_SPR); for (const k in custom) delete custom[k]; buildStudio();
+};
+
+function buildStudio() {
+  slotsEl.innerHTML = '';
+  for (const s of SLOTS) {
+    const card = document.createElement('div'); card.className = 'slot'; card.dataset.id = s.id;
+    card.innerHTML = `<b>${s.name}</b><div class="file">${s.id}.png &middot; ${s.w}:1</div><div>${s.hint}</div>
+      <canvas width="${Math.min(3, s.w) * 60}" height="60"></canvas><div class="src"></div>
+      <div class="row"><label class="btn">Uploaden<input type="file" accept="image/*" hidden></label>
+      <button data-a="save">PNG opslaan</button><button data-a="reset" class="ghost">Reset</button></div>`;
+    card.querySelector('input').onchange = e => e.target.files[0] && handleFile(s, e.target.files[0]);
+    card.querySelector('[data-a=save]').onclick = () => savePng(s);
+    card.querySelector('[data-a=reset]').onclick = () => { delete custom[s.id]; persistCustom(); refreshStudio(); };
+    card.ondragover = e => { e.preventDefault(); card.classList.add('drag'); };
+    card.ondragleave = () => card.classList.remove('drag');
+    card.ondrop = e => { e.preventDefault(); card.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) handleFile(s, f); };
+    slotsEl.appendChild(card);
+  }
+  refreshStudio();
+}
+function refreshStudio() {
+  if (!studio.classList.contains('open')) return;
+  slotsEl.querySelectorAll('.slot').forEach(card => {
+    const id = card.dataset.id, c = card.querySelector('canvas'), g = c.getContext('2d'), im = spr(id);
+    g.clearRect(0, 0, c.width, c.height);
+    const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.min(c.width / iw, c.height / ih);
+    g.imageSmoothingEnabled = !(im instanceof HTMLCanvasElement);
+    g.drawImage(im, (c.width - iw * k) / 2, (c.height - ih * k) / 2, iw * k, ih * k);
+    card.querySelector('.src').textContent = 'Nu: ' + sprSource(id);
+  });
+}
+function persistCustom() {
+  const out = {}; for (const id in custom) out[id] = custom[id].src;
+  try { localStorage.setItem(STORE_SPR, JSON.stringify(out)); }
+  catch (e) { alert('Dit plaatje past niet meer in de browseropslag. Gebruik PNG opslaan en de map assets.'); }
+}
+function handleFile(slot, file) {
+  const fr = new FileReader();
+  fr.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const url = processImage(img, slot), out = new Image();
+      out.onload = () => { custom[slot.id] = out; persistCustom(); refreshStudio(); };
+      out.src = url;
+    };
+    img.src = fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+function savePng(slot) {
+  const im = spr(slot.id), iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  const c = canvasOf(iw, ih); c.getContext('2d').drawImage(im, 0, 0);
+  const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = slot.id + '.png'; a.click();
+}
+function processImage(img, slot) {
+  const k = Math.min(1, 320 / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+  const c = canvasOf(w, h), g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+  let bx = 0, by = 0, bw = w, bh = h;
+  if (!slot.tile) {
+    const d = g.getImageData(0, 0, w, h); removeBackground(d.data, w, h); g.putImageData(d, 0, 0);
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d.data[(y * w + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 >= 0) { bx = x0; by = y0; bw = x1 - x0 + 1; bh = y1 - y0 + 1; }
+  }
+  const OH = 96, OW = 96 * slot.w, out = canvasOf(OW, OH), o = out.getContext('2d');
+  if (slot.tile) o.drawImage(c, 0, 0, w, h, 0, 0, OW, OH);
+  else { const s = Math.min(OW / bw, OH / bh), dw = bw * s, dh = bh * s; o.drawImage(c, bx, by, bw, bh, (OW - dw) / 2, (OH - dh) / 2, dw, dh); }
+  return out.toDataURL('image/png');
+}
+// Flood-fill vanaf de randen: haalt de achtergrondkleur(en) weg, ook een nep-"schaakbord".
+function removeBackground(px, w, h) {
+  const counts = new Map(); let total = 0; const border = [];
+  for (let x = 0; x < w; x++) border.push([x, 0], [x, h - 1]);
+  for (let y = 0; y < h; y++) border.push([0, y], [w - 1, y]);
+  for (const [x, y] of border) {
+    const i = (y * w + x) * 4; if (px[i + 3] < 16) continue;
+    const key = (px[i] >> 4) << 8 | (px[i + 1] >> 4) << 4 | (px[i + 2] >> 4);
+    counts.set(key, (counts.get(key) || 0) + 1); total++;
+  }
+  const bgs = [];
+  for (const [key, n] of counts) if (n >= total * 0.08) bgs.push([((key >> 8) & 15) * 16 + 8, ((key >> 4) & 15) * 16 + 8, (key & 15) * 16 + 8]);
+  const TOL = 2600;
+  const isBg = i => px[i + 3] < 16 || bgs.some(c => (px[i] - c[0]) ** 2 + (px[i + 1] - c[1]) ** 2 + (px[i + 2] - c[2]) ** 2 < TOL);
+  const seen = new Uint8Array(w * h), stack = [];
+  for (const [x, y] of border) { const p = y * w + x; if (!seen[p] && isBg(p * 4)) { seen[p] = 1; stack.push(p); } }
+  while (stack.length) {
+    const p = stack.pop(); px[p * 4 + 3] = 0;
+    const x = p % w, y = (p - x) / w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1])
+      if (q >= 0 && !seen[q] && isBg(q * 4)) { seen[q] = 1; stack.push(q); }
+  }
+}
+
+/* =====================================================================
+   BESTURING
+   ===================================================================== */
+const DIRS = {ArrowUp:[0,-1], w:[0,-1], W:[0,-1], ArrowDown:[0,1], s:[0,1], ArrowLeft:[-1,0], a:[-1,0], A:[-1,0], ArrowRight:[1,0], d:[1,0], D:[1,0]};
+function startOrContinue() {
+  initAudio();
+  if (state === 'title') newGame();
+  else if (state === 'gameover' && !nameEntry.classList.contains('open')) state = 'title';
+  else if (state === 'paused') state = pausedFrom;
+}
+function togglePause() {
+  if (state === 'paused') state = pausedFrom;
+  else if (['play', 'dying', 'levelup'].includes(state)) { pausedFrom = state; state = 'paused'; }
+}
+function selectChar(d) { const n = CONFIG.characters.length; charIdx = (charIdx + d + n) % n; sfx('select'); }
+function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
+
+addEventListener('keydown', e => {
+  if (nameEntry.classList.contains('open')) { if (e.key === 'Escape') closeNameEntry(false); return; }
+  if (studio.classList.contains('open')) { if (e.key === 'Escape') closeStudio(); return; }
+  const k = e.key;
+  if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
+  initAudio();
+  if (k === 'm' || k === 'M') return toggleMute();
+  if (k === 'f' || k === 'F') return fullscreen();
+  if (k === 'p' || k === 'P' || k === 'Escape') return togglePause();
+  if (state === 'title') {
+    if (k === 's' || k === 'S') return openStudio();
+    if (DIRS[k] && DIRS[k][0]) return selectChar(DIRS[k][0]);
+  }
+  if (k === ' ' || k === 'Enter') return startOrContinue();
+  if (DIRS[k] && !e.repeat && state !== 'paused') move(DIRS[k][0], DIRS[k][1]);
+});
+cv.addEventListener('click', e => {
+  if (state === 'title') {
+    const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+    const hit = PORTRAITS().find(p => Math.abs(x - p.x) < 62 && y > 168 && y < 336);
+    if (hit && hit.i !== charIdx) { initAudio(); charIdx = hit.i; sfx('select'); return; }
+  }
+  if (state === 'title' || state === 'gameover') startOrContinue();
+});
+let touchStart = null;
+cv.addEventListener('touchstart', e => { touchStart = e.touches[0]; }, {passive: true});
+cv.addEventListener('touchend', e => {
+  if (!touchStart || state !== 'play') { touchStart = null; return; }
+  const t = e.changedTouches[0], dx = t.clientX - touchStart.clientX, dy = t.clientY - touchStart.clientY; touchStart = null;
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return move(0, -1);
+  if (Math.abs(dx) > Math.abs(dy)) move(Math.sign(dx), 0); else move(0, Math.sign(dy));
+});
+document.querySelectorAll('#pad button').forEach(b => b.addEventListener('pointerdown', e => {
+  e.preventDefault(); initAudio();
+  const d = {up:[0,-1], down:[0,1], left:[-1,0], right:[1,0]}[b.dataset.d];
+  if (state === 'title' && d[0]) return selectChar(d[0]);
+  if (state !== 'play') return startOrContinue();
+  move(d[0], d[1]);
+}));
+addEventListener('blur', () => { if (state === 'play') togglePause(); });
+
+/* =====================================================================
+   LUS
+   ===================================================================== */
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H) * 0.96;
+  cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
+}
+addEventListener('resize', fit); fit();
+buildLanes(1);
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); render(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
