@@ -81,6 +81,9 @@ const CONFIG = {
   helpers:    3,           // hoeveel redders je per spel krijgt
   napSeconds: 40,          // seconden per baby voordat hij wakker wordt
   extraHelperEvery: 5000,  // punten voor een extra redder
+  // 2 spelers (race): redders zijn onbeperkt, maar onderuitgaan kost tijd.
+  raceBackToStart: true,   // true = na een ongeluk terug naar de deurmat (zoals Frogger); false = je blijft op je rij
+  raceDeathSeconds: 2.4,   // hoe lang je stilstaat terwijl iemand je komt helpen
   music:      true,
 };
 
@@ -619,162 +622,203 @@ const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { cons
 
 /* =====================================================================
    SPELSTATUS
+   Elke speler heeft een eigen bord (eigen wiegjes, eigen dutje); de banen zijn gedeeld,
+   dus in de race krijgen beide spelers precies dezelfde verkeerssituatie.
    ===================================================================== */
-let state = 'title', level = 1, score = 0, nextHelper = 0, charIdx = 0;
-let px = 6, row = 12, bestRow = 12, napLeft = 40, hop = 0, hopFromX = 6, hopFromRow = 12;
-let filled = [false, false, false, false, false];
-let helpers = [], helperPool = [];
-let safeT = 0, deathT = 0, deathDur = 0, deathMsg = '', deathCause = '', rescuer = null, rescueLine = '', rescueSprite = 'oma';
-let bannerT = 0, bannerText = '';
-let popups = [], coffee = null, pacifier = null, bonusTimer = 8, time = 0, pausedFrom = null;
+let state = 'title', level = 1, charIdx = 0, mode = 1, time = 0, pausedFrom = null;
+let players = [], bannerT = 0, bannerText = '';
+let countT = 0, raceT = 0, goT = 0, overT = 0, winner = null, newRecord = false;
 
-const STORE_SCORES = 'luierloop_scores_v1';
-let scores = [];
+const STORE_SCORES = 'luierloop_scores_v1', STORE_RACES = 'luierloop_races_v1';
+let scores = [], races = [];
 try { scores = JSON.parse(localStorage.getItem(STORE_SCORES) || '[]'); } catch (e) { scores = []; }
-const hiScore = () => Math.max(score, scores.length ? scores[0].score : 0);
-const player = () => CONFIG.characters[charIdx];
+try { races = JSON.parse(localStorage.getItem(STORE_RACES) || '[]'); } catch (e) { races = []; }
+const solo = () => players[0];
+const hiScore = () => Math.max(solo() ? solo().score : 0, scores.length ? scores[0].score : 0);
+const sideChar = side => CONFIG.characters[(charIdx + side) % CONFIG.characters.length];
+const SIDE_COLOR = ['#fbf236', '#5fcde4'];
+const SIDE_KEYS = ['WASD', 'PIJLTJES'];
+const fmtT = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0');
 
-function drawHelperName() {
-  if (!helperPool.length) {
-    const partner = CONFIG.characters.filter((c, i) => i !== charIdx).map(c => c.name);
-    helperPool = shuffle([...CONFIG.family, ...partner]);
+function makePlayer(ch, side) {
+  const p = {ch, side, score: 0, nextHelper: CONFIG.extraHelperEvery, helpers: [], helperPool: [],
+    filled: [false, false, false, false, false], popups: [], coffee: null, pacifier: null, bonusTimer: 8,
+    phase: 'play', deathT: 0, deathDur: 0, deathMsg: '', deathCause: '', rescuer: null, rescueLine: '', rescueSprite: 'oma', deaths: 0};
+  resetPlayer(p);
+  return p;
+}
+function drawHelperName(p) {
+  if (!p.helperPool.length) {
+    // Solo: je partner kan je ook redden. In de race is je partner je tegenstander, dus die helpt niet.
+    const partner = mode === 1 ? CONFIG.characters.filter(c => c !== p.ch).map(c => c.name) : [];
+    p.helperPool = shuffle([...CONFIG.family, ...partner]);
   }
-  return String(helperPool.pop()).toUpperCase();
+  return String(p.helperPool.pop()).toUpperCase();
+}
+function setMode(m) {
+  if (m === mode) return;
+  mode = m; players = []; cv.width = W * mode; fit(); sfx('select');
 }
 function newGame() {
-  level = 1; score = 0; nextHelper = CONFIG.extraHelperEvery;
-  helperPool = []; helpers = [];
-  for (let i = 0; i < CONFIG.helpers; i++) helpers.push(drawHelperName());
-  filled = [false, false, false, false, false]; coffee = pacifier = null; bonusTimer = 8; popups = [];
-  buildLanes(level); resetPlayer(); state = 'play';
+  level = 1;
+  players = [];
+  for (let side = 0; side < mode; side++) players.push(makePlayer(sideChar(side), side));
+  if (mode === 1) for (let i = 0; i < CONFIG.helpers; i++) solo().helpers.push(drawHelperName(solo()));
+  buildLanes(level);
+  if (mode === 2) { state = 'countdown'; countT = 3; raceT = 0; goT = 0; winner = null; newRecord = false; sfx('select'); }
+  else state = 'play';
 }
-function resetPlayer() {
-  px = 6; row = 12; bestRow = 12; napLeft = CONFIG.napSeconds; hop = 0; safeT = 0; hopFromX = px; hopFromRow = row;
+function resetPlayer(p) {
+  p.px = 6; p.row = 12; p.bestRow = 12; p.napLeft = CONFIG.napSeconds; p.hop = 0; p.safeT = 0; p.hopFromX = p.px; p.hopFromRow = p.row;
 }
-function addScore(n) {
-  score += n;
-  if (CONFIG.extraHelperEvery && score >= nextHelper) {
-    nextHelper += CONFIG.extraHelperEvery;
-    const n2 = drawHelperName(); helpers.push(n2); sfx('rescue');
-    popup(n2 + ' KOMT OOK LANGS!', 6, 6, '#99e550');
+function addScore(p, n) {
+  p.score += n;
+  if (mode === 1 && CONFIG.extraHelperEvery && p.score >= p.nextHelper) {
+    p.nextHelper += CONFIG.extraHelperEvery;
+    const n2 = drawHelperName(p); p.helpers.push(n2); sfx('rescue');
+    popup(p, n2 + ' KOMT OOK LANGS!', 6, 6, '#99e550');
   }
 }
-function popup(text, x, r, color = '#fbf236') { popups.push({text, x, r, t: 1.4, color}); }
+function popup(p, text, x, r, color = '#fbf236') { p.popups.push({text, x, r, t: 1.4, color}); }
 
-
-function move(dx, dy) {
-  if (state !== 'play' || hop > 0) return;
-  const nr = row + dy, nx = px + dx;
+function move(p, dx, dy) {
+  if (!p || state !== 'play' || p.phase !== 'play' || p.hop > 0) return;
+  const nr = p.row + dy, nx = p.px + dx;
   if (nr > ROWS - 1 || nr < 0) return;
   if (nx < -0.3 || nx > COLS - 0.7) return;
-  hopFromX = px; hopFromRow = row; hop = HOP;
-  px = nx; row = nr;
-  if (row >= 6) px = Math.round(px);
+  p.hopFromX = p.px; p.hopFromRow = p.row; p.hop = HOP;
+  p.px = nx; p.row = nr;
+  if (p.row >= 6) p.px = Math.round(p.px);
   sfx('hop');
-  if (row < bestRow) { bestRow = row; addScore(10); }
-  if (row === 0) reachTop();
+  if (p.row < p.bestRow) { p.bestRow = p.row; addScore(p, 10); }
+  if (p.row === 0) reachTop(p);
 }
-function reachTop() {
-  const i = CRIBS.findIndex(c => Math.abs(px - c) < 0.5);
-  if (i < 0) return die('wall');
-  if (filled[i]) return die('taken');
-  filled[i] = true; px = CRIBS[i];
-  const pts = 50 + Math.floor(napLeft) * 10;
-  addScore(pts);
-  popup('SLAAPT. VOOR NU. +' + pts, CRIBS[i], 1);
-  if (pacifier && pacifier.slot === i) { addScore(200); popup('SPEEN +200', CRIBS[i], 2, '#5fcde4'); pacifier = null; }
+function reachTop(p) {
+  const i = CRIBS.findIndex(c => Math.abs(p.px - c) < 0.5);
+  if (i < 0) return die(p, 'wall');
+  if (p.filled[i]) return die(p, 'taken');
+  p.filled[i] = true; p.px = CRIBS[i];
+  const pts = 50 + Math.floor(p.napLeft) * 10;
+  addScore(p, pts);
+  const left = p.filled.filter(f => !f).length;
+  popup(p, mode === 2 ? (left ? 'SLAAPT. NOG ' + left + ' TE GAAN.' : 'ALLEMAAL IN BED!') : 'SLAAPT. VOOR NU. +' + pts, CRIBS[i], 1);
+  if (p.pacifier && p.pacifier.slot === i) { addScore(p, 200); popup(p, 'SPEEN +200', CRIBS[i], 2, '#5fcde4'); p.pacifier = null; }
   sfx('crib');
-  if (filled.every(Boolean)) {
-    addScore(1000); sfx('level');
+  if (p.filled.every(Boolean)) {
+    if (mode === 2) return finishRace(p);
+    addScore(p, 1000); sfx('level');
     bannerText = "ALLE BABY'S SLAPEN!"; bannerT = 2.5; state = 'levelup';
-  } else resetPlayer();
+  } else resetPlayer(p);
 }
-function die(cause) {
-  if (state !== 'play') return;
-  state = 'dying'; deathT = 0; deathCause = cause; deathMsg = pick(DEATH[cause] || DEATH.wall);
-  rescuer = helpers.length ? helpers[0] : null;
-  rescueLine = pick(RESCUE); rescueSprite = pick(RELATIVES);
-  deathDur = rescuer ? 3.2 : 1.8;
+function die(p, cause) {
+  if (state !== 'play' || p.phase !== 'play') return;
+  p.phase = 'dying'; p.deathT = 0; p.deathCause = cause; p.deathMsg = pick(DEATH[cause] || DEATH.wall); p.deaths++;
+  p.rescuer = mode === 2 ? drawHelperName(p) : p.helpers.length ? p.helpers[0] : null;
+  p.rescueLine = pick(RESCUE); p.rescueSprite = pick(RELATIVES);
+  p.deathDur = p.rescuer ? (mode === 2 ? CONFIG.raceDeathSeconds : 3.2) : 1.8;
   if (cause === 'water' || cause === 'drift') sfx('splash');
   else if (cause === 'timeout') sfx('cry');
   else if (cause === 'wall' || cause === 'taken') sfx('bonk');
   else if (cause === 'bakfiets') sfx('bell');
   else sfx('squish');
-  if (rescuer) setTimeout(() => state === 'dying' && sfx('rescue'), 1300);
+  if (p.rescuer) setTimeout(() => p.phase === 'dying' && sfx('rescue'), 1300);
 }
-function afterDeath() {
-  if (!rescuer) return gameOver();
+function afterDeath(p) {
+  if (!p.rescuer) return gameOver();
+  p.phase = 'play';
+  if (mode === 2 && CONFIG.raceBackToStart) { resetPlayer(p); p.safeT = 1; return; }   // race: terug naar de deurmat
   // Gered: je blijft op dezelfde rij staan en bent even onkwetsbaar.
-  helpers.shift();
-  napLeft = CONFIG.napSeconds; hop = 0; safeT = 2;
-  if (row === 0) row = 1;
-  px = Math.max(0, Math.min(COLS - 1, px));
-  const lane = laneByRow[row];
+  if (mode === 1) p.helpers.shift();
+  p.napLeft = CONFIG.napSeconds; p.hop = 0; p.safeT = 2;
+  if (p.row === 0) p.row = 1;
+  p.px = Math.max(0, Math.min(COLS - 1, p.px));
+  const lane = laneByRow[p.row];
   if (lane && lane.water) {                       // zet je op het dichtstbijzijnde vlot
     const vis = lane.objs.filter(o => o.x + o.w / 2 > 0.5 && o.x + o.w / 2 < COLS - 0.5);
     const best = (vis.filter(standable).length ? vis.filter(standable) : vis)
-      .sort((a, b) => Math.abs(a.x + a.w / 2 - px - 0.5) - Math.abs(b.x + b.w / 2 - px - 0.5))[0];
-    if (best) { if (best.diveT != null) best.diveT = 0; px = Math.max(0, Math.min(COLS - 1, best.x + best.w / 2 - 0.5)); }
-    else row = 6;
-  } else px = Math.round(px);
-  hopFromX = px; hopFromRow = row; state = 'play';
+      .sort((a, b) => Math.abs(a.x + a.w / 2 - p.px - 0.5) - Math.abs(b.x + b.w / 2 - p.px - 0.5))[0];
+    if (best) { if (best.diveT != null) best.diveT = 0; p.px = Math.max(0, Math.min(COLS - 1, best.x + best.w / 2 - 0.5)); }
+    else p.row = 6;
+  } else p.px = Math.round(p.px);
+  p.hopFromX = p.px; p.hopFromRow = p.row;
 }
 function nextLevel() {
-  level++; filled = [false, false, false, false, false]; pacifier = null;
-  buildLanes(level); resetPlayer(); state = 'play';
-  popup('LEVEL ' + level, 6, 6, '#99e550');
+  const p = solo();
+  level++; p.filled = [false, false, false, false, false]; p.pacifier = null;
+  buildLanes(level); resetPlayer(p); state = 'play';
+  popup(p, 'LEVEL ' + level, 6, 6, '#99e550');
 }
 function gameOver() {
   state = 'gameover'; sfx('over');
-  const qualifies = score > 0 && (scores.length < 10 || score > scores[scores.length - 1].score);
+  const s = solo().score;
+  const qualifies = s > 0 && (scores.length < 10 || s > scores[scores.length - 1].score);
   if (qualifies) setTimeout(openNameEntry, 900);
+}
+function finishRace(p) {
+  state = 'raceover'; winner = p; p.phase = 'done'; overT = 0; sfx('level');
+  const loser = players.find(q => q !== p);
+  newRecord = !races.length || raceT < races[0].t;
+  races.push({name: p.ch.name, vs: loser.ch.name, t: raceT, deaths: p.deaths});
+  races.sort((a, b) => a.t - b.t); races = races.slice(0, 10);
+  try { localStorage.setItem(STORE_RACES, JSON.stringify(races)); } catch (e) {}
 }
 
 function update(dt) {
   time += dt;
-  popups.forEach(p => p.t -= dt); popups = popups.filter(p => p.t > 0);
+  for (const p of players) { p.popups.forEach(q => q.t -= dt); p.popups = p.popups.filter(q => q.t > 0); }
   if (state === 'paused') return;
   updateLanes(dt);
-  if (state === 'play') updatePlay(dt);
-  else if (state === 'dying') { deathT += dt; if (deathT >= deathDur) afterDeath(); }
-  else if (state === 'levelup') { bannerT -= dt; if (bannerT <= 0) nextLevel(); }
+  if (state === 'countdown') {
+    const before = Math.ceil(countT); countT -= dt;
+    if (countT <= 0) { state = 'play'; goT = 0.9; sfx('crib'); }
+    else if (Math.ceil(countT) !== before) sfx('select');
+  } else if (state === 'play') {
+    if (mode === 2) raceT += dt;
+    if (goT > 0) goT -= dt;
+    for (const p of players) {
+      if (state !== 'play') break;                 // de ander is net gefinisht
+      if (p.phase === 'play') updatePlay(p, dt);
+      else if (p.phase === 'dying') { p.deathT += dt; if (p.deathT >= p.deathDur) afterDeath(p); }
+    }
+  } else if (state === 'levelup') { bannerT -= dt; if (bannerT <= 0) nextLevel(); }
+  else if (state === 'raceover') overT += dt;
 }
-function hitInRow(r) {
+function hitInRow(p, r) {
   const lane = laneByRow[r];
   if (!lane || lane.water) return null;
-  for (const o of lane.objs) if (px + 0.7 > o.x + 0.22 && px + 0.3 < o.x + o.w - 0.22) return o.kind;
+  for (const o of lane.objs) if (p.px + 0.7 > o.x + 0.22 && p.px + 0.3 < o.x + o.w - 0.22) return o.kind;
   return null;
 }
-function updatePlay(dt) {
-  if (hop > 0) hop = Math.max(0, hop - dt);
-  if (safeT > 0) safeT = Math.max(0, safeT - dt);
-  napLeft -= dt;
-  if (napLeft <= 0) { napLeft = 0; return die('timeout'); }
+function updatePlay(p, dt) {
+  if (p.hop > 0) p.hop = Math.max(0, p.hop - dt);
+  if (p.safeT > 0) p.safeT = Math.max(0, p.safeT - dt);
+  p.napLeft -= dt;
+  if (p.napLeft <= 0) { p.napLeft = 0; return die(p, 'timeout'); }
 
-  bonusTimer -= dt;
-  if (bonusTimer <= 0) {
-    bonusTimer = 9 + Math.random() * 8;
-    const free = [0, 1, 2, 3, 4].filter(i => !filled[i]);
-    if (Math.random() < 0.5 || !free.length) coffee = {col: Math.floor(Math.random() * COLS), t: 8};
-    else pacifier = {slot: pick(free), t: 8};
+  p.bonusTimer -= dt;
+  if (p.bonusTimer <= 0) {
+    p.bonusTimer = 9 + Math.random() * 8;
+    const free = [0, 1, 2, 3, 4].filter(i => !p.filled[i]);
+    if (Math.random() < 0.5 || !free.length) p.coffee = {col: Math.floor(Math.random() * COLS), t: 8};
+    else p.pacifier = {slot: pick(free), t: 8};
   }
-  if (coffee && (coffee.t -= dt) <= 0) coffee = null;
-  if (pacifier && (pacifier.t -= dt) <= 0) pacifier = null;
+  if (p.coffee && (p.coffee.t -= dt) <= 0) p.coffee = null;
+  if (p.pacifier && (p.pacifier.t -= dt) <= 0) p.pacifier = null;
 
-  const lane = laneByRow[row];
+  const lane = laneByRow[p.row];
   if (lane && lane.water) {
-    const c = px + 0.5;
+    const c = p.px + 0.5;
     const on = lane.objs.find(o => standable(o) && c >= o.x - 0.05 && c <= o.x + o.w + 0.05);
-    if (!on) { if (safeT <= 0) return die('water'); }
-    else px += lane.v * dt;
-    if (px < -0.45 || px > COLS - 0.55) { if (safeT > 0) px = Math.max(0, Math.min(COLS - 1, px)); else return die('drift'); }
-  } else if (safeT <= 0) {
-    const hit = hitInRow(row);
-    if (hit) return die(hit);
+    if (!on) { if (p.safeT <= 0) return die(p, 'water'); }
+    else p.px += lane.v * dt;
+    if (p.px < -0.45 || p.px > COLS - 0.55) { if (p.safeT > 0) p.px = Math.max(0, Math.min(COLS - 1, p.px)); else return die(p, 'drift'); }
+  } else if (p.safeT <= 0) {
+    const hit = hitInRow(p, p.row);
+    if (hit) return die(p, hit);
   }
-  if (row === 6 && coffee && Math.round(px) === coffee.col) {
-    addScore(100); napLeft = Math.min(CONFIG.napSeconds, napLeft + 10);
-    popup('KOFFIE! LAUW. +100 +10 SEC', coffee.col, 6, '#fbf236'); coffee = null; sfx('pickup');
+  if (p.row === 6 && p.coffee && Math.round(p.px) === p.coffee.col) {
+    addScore(p, 100); p.napLeft = Math.min(CONFIG.napSeconds, p.napLeft + 10);
+    popup(p, 'KOFFIE! LAUW. +100 +10 SEC', p.coffee.col, 6, '#fbf236'); p.coffee = null; sfx('pickup');
   }
 }
 
@@ -797,8 +841,27 @@ function tileFor(r) { return r === 0 ? 'wall' : r <= 5 ? 'water' : r === 6 ? 'ru
 function drawParent(id, x, y, size, _unused, alpha) { draw(id, x, y, size, size, false, alpha); }
 
 function render() {
-  ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, W, H);
+  const CW = cv.width;
+  ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, CW, H);
+  for (let side = 0; side < mode; side++) {
+    ctx.save(); ctx.translate(side * W, 0);
+    ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+    renderBoard(state === 'title' ? null : players[side], side);
+    ctx.restore();
+  }
+  if (mode === 2) { ctx.fillStyle = '#5fcde4'; ctx.fillRect(W - 3, 0, 6, H); }
 
+  if (state === 'levelup') banner(bannerText, '#99e550', 'LEVEL ' + (level + 1) + ': ALLES GAAT SNELLER. NET ALS ECHT.');
+  if (state === 'countdown') banner(String(Math.ceil(countT)), '#fbf236',
+    players.map(p => p.ch.name + ': ' + SIDE_KEYS[p.side]).join('     ') + "     5 BABY'S IN BED. WIE IS ER HET EERST?", CW);
+  if (state === 'play' && goT > 0) txt('GO!', CW / 2, FY + 6.5 * TS, 72, '#99e550');
+  if (state === 'paused') banner('PAUZE', '#fbf236', 'DRUK OP P OM VERDER TE GAAN', CW);
+  if (state === 'title') drawTitle();
+  if (state === 'gameover') drawGameOver();
+  if (state === 'raceover') drawRaceOver();
+}
+
+function renderBoard(p, side) {
   for (let r = 0; r < ROWS; r++) {
     const id = tileFor(r), y = FY + r * TS;
     if (id === 'water') continue;
@@ -810,9 +873,10 @@ function render() {
   ctx.restore();
 
   CRIBS.forEach((c, i) => {
-    draw(filled[i] ? 'crib_full' : 'crib', c * TS, FY, TS, TS);
-    if (filled[i] && Math.floor(time * 2 + i) % 2) txt('z', c * TS + 40, FY + 8, 16, '#fff');
-    if (pacifier && pacifier.slot === i && !filled[i]) draw('pacifier', c * TS + 8, FY + 8 + Math.sin(time * 6) * 3, 32, 32);
+    const full = p && p.filled[i];
+    draw(full ? 'crib_full' : 'crib', c * TS, FY, TS, TS);
+    if (full && Math.floor(time * 2 + i) % 2) txt('z', c * TS + 40, FY + 8, 16, '#fff');
+    if (p && p.pacifier && p.pacifier.slot === i && !full) draw('pacifier', c * TS + 8, FY + 8 + Math.sin(time * 6) * 3, 32, 32);
   });
 
   for (const l of lanes) {
@@ -844,106 +908,160 @@ function render() {
     }
   }
 
-  if (coffee) draw('coffee', coffee.col * TS + 6, FY + 6 * TS + 6 + Math.sin(time * 5) * 2, 36, 36, false, coffee.t < 2 && Math.floor(time * 8) % 2 ? 0.3 : 1);
+  if (p && p.coffee) draw('coffee', p.coffee.col * TS + 6, FY + 6 * TS + 6 + Math.sin(time * 5) * 2, 36, 36, false, p.coffee.t < 2 && Math.floor(time * 8) % 2 ? 0.3 : 1);
 
-  if (state === 'play' || state === 'dying' || state === 'paused') {
-    const k = 1 - hop / HOP;
-    const vx = hop > 0 ? hopFromX + (px - hopFromX) * k : px;
-    const vr = hop > 0 ? hopFromRow + (row - hopFromRow) * k : row;
-    const lift = hop > 0 ? Math.sin(k * Math.PI) * 8 : 0;
-    const x = vx * TS, y = FY + vr * TS - lift, id = player().id, carried = false;
-    if (state === 'dying') {
-      const wet = deathCause === 'water' || deathCause === 'drift';
-      if (wet) {
-        const t = Math.min(1, deathT / 1.2);
-        ctx.strokeStyle = '#e0f4ff'; ctx.lineWidth = 4;
-        for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x + 24, y + 24, 6 + (deathT * 25 + i * 10) % 30, 0, Math.PI * 2); ctx.stroke(); }
-        if (t < 0.3) drawParent(id, x, y + t * 40, TS, carried, 1 - t * 3);
-      } else {
-        if (deathT > 1.1 || Math.floor(time * 10) % 2) drawParent(id, x, y, TS, carried);
-        if (deathT < 1.1) for (let i = 0; i < 5; i++) { const a = time * 4 + i * 1.256; txt('*', x + 24 + Math.cos(a) * 26, y + 8 + Math.sin(a) * 8, 18, '#fbf236'); }
-      }
-      if (rescuer && deathT > 1.1) {           // redder komt aanlopen
-        const k2 = Math.min(1, (deathT - 1.1) / 0.8), fromLeft = vx > 5;
-        const tx = fromLeft ? x - TS : x + TS, sx = fromLeft ? -TS : W;
-        const hx = sx + (tx - sx) * k2, hb = k2 < 1 ? Math.abs(Math.sin(deathT * 14)) * -5 : 0;
-        draw(rescueSprite, hx, y + hb, TS, TS);
-        if (k2 >= 1) txt('<3', (hx + x) / 2 + 24, y - 10 - (deathT * 10) % 10, 16, '#5fcde4');
-      }
-    } else if (safeT <= 0 || Math.floor(time * 12) % 2) drawParent(id, x, y, TS, carried);
+  if (p && ['play', 'paused', 'countdown', 'raceover'].includes(state) && p.phase !== 'done') drawPlayer(p);
+  if (p) for (const q of p.popups) txt(q.text, Math.min(W - 140, Math.max(140, q.x * TS + 24)), FY + q.r * TS + 24 - (1.4 - q.t) * 30, 18, q.color);
+
+  if (mode === 2) drawRaceHud(p, side); else drawHud(p);
+
+  if (p && p.phase === 'dying' && (state === 'play' || state === 'paused')) {
+    if (p.rescuer && p.deathT > 1.1) banner(p.rescuer + ' SCHIET TE HULP!', '#99e550', p.rescuer + ' ' + p.rescueLine);
+    else banner(p.deathMsg, '#5fcde4', p.rescuer ? null : 'GEEN REDDERS MEER...');
   }
-
-  for (const p of popups) txt(p.text, Math.min(W - 140, Math.max(140, p.x * TS + 24)), FY + p.r * TS + 24 - (1.4 - p.t) * 30, 18, p.color);
-
-  drawHud();
-
-  if (state === 'dying') {
-    if (rescuer && deathT > 1.1) banner(rescuer + ' SCHIET TE HULP!', '#99e550', rescuer + ' ' + rescueLine);
-    else banner(deathMsg, '#5fcde4', rescuer ? null : 'GEEN REDDERS MEER...');
+  if (p && state === 'raceover' && overT < 1.2) {
+    const won = p === winner;
+    banner(won ? 'GEWONNEN!' : 'NET TE LAAT.', won ? '#99e550' : '#d95763',
+      won ? "5 BABY'S IN BED IN " + fmtT(raceT) : p.filled.filter(Boolean).length + " VAN DE 5 BABY'S SLAPEN. DE REST NIET.");
   }
-  if (state === 'levelup') banner(bannerText, '#99e550', 'LEVEL ' + (level + 1) + ': ALLES GAAT SNELLER. NET ALS ECHT.');
-  if (state === 'paused') banner('PAUZE', '#fbf236', 'DRUK OP P OM VERDER TE GAAN');
-  if (state === 'title') drawTitle();
-  if (state === 'gameover') drawGameOver();
 }
 
-function drawHud() {
+function drawPlayer(p) {
+  const k = 1 - p.hop / HOP;
+  const vx = p.hop > 0 ? p.hopFromX + (p.px - p.hopFromX) * k : p.px;
+  const vr = p.hop > 0 ? p.hopFromRow + (p.row - p.hopFromRow) * k : p.row;
+  const lift = p.hop > 0 ? Math.sin(k * Math.PI) * 8 : 0;
+  const x = vx * TS, y = FY + vr * TS - lift, id = p.ch.id, carried = false;
+  if (p.phase === 'dying') {
+    const wet = p.deathCause === 'water' || p.deathCause === 'drift';
+    if (wet) {
+      const t = Math.min(1, p.deathT / 1.2);
+      ctx.strokeStyle = '#e0f4ff'; ctx.lineWidth = 4;
+      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x + 24, y + 24, 6 + (p.deathT * 25 + i * 10) % 30, 0, Math.PI * 2); ctx.stroke(); }
+      if (t < 0.3) drawParent(id, x, y + t * 40, TS, carried, 1 - t * 3);
+    } else {
+      if (p.deathT > 1.1 || Math.floor(time * 10) % 2) drawParent(id, x, y, TS, carried);
+      if (p.deathT < 1.1) for (let i = 0; i < 5; i++) { const a = time * 4 + i * 1.256; txt('*', x + 24 + Math.cos(a) * 26, y + 8 + Math.sin(a) * 8, 18, '#fbf236'); }
+    }
+    if (p.rescuer && p.deathT > 1.1) {           // redder komt aanlopen
+      const k2 = Math.min(1, (p.deathT - 1.1) / 0.8), fromLeft = vx > 5;
+      const tx = fromLeft ? x - TS : x + TS, sx = fromLeft ? -TS : W;
+      const hx = sx + (tx - sx) * k2, hb = k2 < 1 ? Math.abs(Math.sin(p.deathT * 14)) * -5 : 0;
+      draw(p.rescueSprite, hx, y + hb, TS, TS);
+      if (k2 >= 1) txt('<3', (hx + x) / 2 + 24, y - 10 - (p.deathT * 10) % 10, 16, '#5fcde4');
+    }
+  } else if (p.safeT <= 0 || Math.floor(time * 12) % 2) drawParent(id, x, y, TS, carried);
+}
+
+function drawNapBar(p, by) {
+  txt('DUTJE', 296, by + 25, 16, '#fff', 'left');
+  const bw = 250, bx = 360, frac = p ? p.napLeft / CONFIG.napSeconds : 1;
+  ctx.fillStyle = '#000'; ctx.fillRect(bx, by + 14, bw, 20);
+  ctx.fillStyle = frac > 0.5 ? '#99e550' : frac > 0.25 ? '#fbf236' : (Math.floor(time * 6) % 2 ? '#d95763' : '#5fcde4');
+  ctx.fillRect(bx + 3, by + 17, (bw - 6) * frac, 14);
+}
+function drawHud(p) {
   ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, W, TS); ctx.fillRect(0, FY + ROWS * TS, W, TS);
-  txt('PUNTEN ' + String(score).padStart(6, '0'), 12, 25, 18, '#fff', 'left');
+  txt('PUNTEN ' + String(p ? p.score : 0).padStart(6, '0'), 12, 25, 18, '#fff', 'left');
   txt('RECORD ' + String(hiScore()).padStart(6, '0'), W / 2 + 40, 25, 18, '#fbf236');
   txt('LEVEL ' + level, W - 12, 25, 18, '#99e550', 'right');
 
   const by = FY + ROWS * TS;
   txt('HULP', 10, by + 25, 16, '#fff', 'left');
-  const n = state === 'title' ? CONFIG.helpers : helpers.length;
+  const n = p ? p.helpers.length : CONFIG.helpers;
   for (let i = 0; i < Math.min(n, 7); i++) draw('bottle', 52 + i * 28, by + 8, 32, 32);
-  txt('DUTJE', 296, by + 25, 16, '#fff', 'left');
-  const bw = 250, bx = 360, frac = state === 'title' ? 1 : napLeft / CONFIG.napSeconds;
-  ctx.fillStyle = '#000'; ctx.fillRect(bx, by + 14, bw, 20);
-  ctx.fillStyle = frac > 0.5 ? '#99e550' : frac > 0.25 ? '#fbf236' : (Math.floor(time * 6) % 2 ? '#d95763' : '#5fcde4');
-  ctx.fillRect(bx + 3, by + 17, (bw - 6) * frac, 14);
+  drawNapBar(p, by);
+}
+function drawRaceHud(p, side) {
+  ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, W, TS); ctx.fillRect(0, FY + ROWS * TS, W, TS);
+  const ch = p ? p.ch : sideChar(side), done = p ? p.filled.filter(Boolean).length : 0;
+  txt(ch.name, 12, 25, 20, SIDE_COLOR[side], 'left');
+  txt('TIJD ' + fmtT(state === 'title' ? 0 : raceT), W / 2, 25, 18, '#fff');
+  txt("BABY'S " + done + '/5', W - 12, 25, 18, '#99e550', 'right');
+  const by = FY + ROWS * TS;
+  txt(SIDE_KEYS[side], 10, by + 25, 16, SIDE_COLOR[side], 'left');
+  drawNapBar(p, by);
 }
 
-function banner(text, color, sub) {
-  ctx.fillStyle = 'rgba(15,26,43,.88)'; ctx.fillRect(0, FY + 5.5 * TS, W, sub ? 2.4 * TS : 2 * TS);
-  ctx.fillStyle = color; ctx.fillRect(0, FY + 5.5 * TS, W, 4);
-  txt(text, W / 2, FY + 6.5 * TS, fitSize(text, 30, W - 30), color);
-  if (sub) txt(sub, W / 2, FY + 7.3 * TS, fitSize(sub, 16, W - 30), '#fff');
+function banner(text, color, sub, w = W) {
+  ctx.fillStyle = 'rgba(15,26,43,.88)'; ctx.fillRect(0, FY + 5.5 * TS, w, sub ? 2.4 * TS : 2 * TS);
+  ctx.fillStyle = color; ctx.fillRect(0, FY + 5.5 * TS, w, 4);
+  txt(text, w / 2, FY + 6.5 * TS, fitSize(text, 30, w - 30), color);
+  if (sub) txt(sub, w / 2, FY + 7.3 * TS, fitSize(sub, 16, w - 30), '#fff');
 }
 
-const PORTRAITS = () => CONFIG.characters.map((c, i) => ({x: W / 2 + (i - (CONFIG.characters.length - 1) / 2) * 200, c, i}));
+const MODE_BTNS = () => [{m: 1, x: cv.width / 2 - 120, label: '1 SPELER'}, {m: 2, x: cv.width / 2 + 120, label: '2 SPELERS: RACE'}];
+const PORTRAITS = () => mode === 2
+  ? [0, 1].map(side => ({x: W / 2 + side * W, c: sideChar(side), i: (charIdx + side) % CONFIG.characters.length, side}))
+  : CONFIG.characters.map((c, i) => ({x: W / 2 + (i - (CONFIG.characters.length - 1) / 2) * 200, c, i}));
 function drawTitle() {
-  ctx.fillStyle = 'rgba(15,26,43,.85)'; ctx.fillRect(0, TS, W, ROWS * TS);
-  txt(CONFIG.title, W / 2, 104, fitSize(CONFIG.title, 52, W - 40), '#fbf236');
-  txt(CONFIG.subtitle, W / 2, 146, fitSize(CONFIG.subtitle, 17, W - 30), '#5fcde4');
+  const CW = cv.width, cx = CW / 2;
+  ctx.fillStyle = 'rgba(15,26,43,.85)'; ctx.fillRect(0, TS, CW, ROWS * TS);
+  txt(CONFIG.title, cx, 96, fitSize(CONFIG.title, 52, Math.min(W, CW) - 40), '#fbf236');
+  txt(CONFIG.subtitle, cx, 134, fitSize(CONFIG.subtitle, 17, Math.min(W, CW) - 30), '#5fcde4');
+
+  for (const b of MODE_BTNS()) {
+    const sel = b.m === mode;
+    txt(sel ? '[ ' + b.label + ' ]' : b.label, b.x, 170, 17, sel ? '#fbf236' : '#9badb7');
+  }
 
   for (const p of PORTRAITS()) {
-    const sel = p.i === charIdx, size = 60, bob = sel ? Math.sin(time * 5) * 3 : 0;
-    if (sel) { ctx.strokeStyle = Math.floor(time * 4) % 2 ? '#5fcde4' : '#fbf236'; ctx.lineWidth = 4; ctx.strokeRect(p.x - 62, 168, 124, 168); }
-    drawParent(p.c.id, p.x - 56, 186 + bob, 112, false, sel ? 1 : 0.45);
-    txt(p.c.name, p.x, 316, 22, sel ? '#fff' : '#9badb7');
+    const sel = mode === 2 || p.i === charIdx, bob = sel ? Math.sin(time * 5 + (p.side || 0)) * 3 : 0;
+    const frame = mode === 2 ? SIDE_COLOR[p.side] : Math.floor(time * 4) % 2 ? '#5fcde4' : '#fbf236';
+    if (sel) { ctx.strokeStyle = frame; ctx.lineWidth = 4; ctx.strokeRect(p.x - 62, 188, 124, 168); }
+    drawParent(p.c.id, p.x - 56, 202 + bob, 112, false, sel ? 1 : 0.45);
+    txt(p.c.name, p.x, 334, 22, sel ? '#fff' : '#9badb7');
+    if (mode === 2) txt(SIDE_KEYS[p.side], p.x, 376, 18, SIDE_COLOR[p.side]);
   }
-  txt('<  >  KIES WIE ER LOOPT', W / 2, 360, 15, '#9badb7');
-  txt('Steek het huis over, ontwijk de chaos', W / 2, 394, 16, '#e3eefc');
-  txt("en leg vijf baby's in bed. Hoe moeilijk kan het zijn?", W / 2, 414, 16, '#e3eefc');
-  txt('PIJLTJES/WASD  P pauze  M geluid  F scherm  S sprites', W / 2, 444, 13, '#9badb7');
-
-  txt('TOPSCORES', W / 2, 482, 20, '#99e550');
-  if (!scores.length) txt('Nog geen scores. Wie durft?', W / 2, 514, 16, '#e3eefc');
-  scores.slice(0, 5).forEach((s, i) => {
-    const y = 512 + i * 24;
-    txt((i + 1) + '. ' + s.name, 150, y, 17, i === 0 ? '#fbf236' : '#fff', 'left');
-    txt(String(s.score).padStart(6, '0'), W - 150, y, 17, i === 0 ? '#fbf236' : '#fff', 'right');
-  });
-  if (Math.floor(time * 2) % 2) txt('SPATIE OF KLIK OM TE STARTEN', W / 2, 648, 20, '#fff');
+  if (mode === 2) {
+    txt('VS', cx, 272, 40, '#d95763');
+    txt('<  >  WISSEL VAN KANT     ^ v  1 OF 2 SPELERS', cx, 410, 15, '#9badb7');
+    txt("Tegelijk, naast elkaar, zelfde chaos. Wie heeft het eerst vijf baby's in bed?", cx, 440, 16, '#e3eefc');
+    txt(CONFIG.raceBackToStart ? 'Onderuit? Een gast helpt je op, maar je begint weer bij de deurmat.' : 'Onderuit? Een gast helpt je op. Dat kost tijd.', cx, 462, 16, '#e3eefc');
+    txt('SNELSTE RACES', cx, 500, 20, '#99e550');
+    if (!races.length) txt('Nog geen races. Wie durft?', cx, 532, 16, '#e3eefc');
+    races.slice(0, 5).forEach((r, i) => {
+      const y = 530 + i * 24;
+      txt((i + 1) + '. ' + r.name + ' (TEGEN ' + r.vs + ')', cx - 260, y, 17, i === 0 ? '#fbf236' : '#fff', 'left');
+      txt(fmtT(r.t), cx + 260, y, 17, i === 0 ? '#fbf236' : '#fff', 'right');
+    });
+  } else {
+    txt('<  >  KIES WIE ER LOOPT     ^ v  1 OF 2 SPELERS', cx, 376, 15, '#9badb7');
+    txt('Steek het huis over, ontwijk de chaos', cx, 404, 16, '#e3eefc');
+    txt("en leg vijf baby's in bed. Hoe moeilijk kan het zijn?", cx, 424, 16, '#e3eefc');
+    txt('PIJLTJES/WASD  P pauze  M geluid  F scherm  S sprites', cx, 452, 13, '#9badb7');
+    txt('TOPSCORES', cx, 488, 20, '#99e550');
+    if (!scores.length) txt('Nog geen scores. Wie durft?', cx, 520, 16, '#e3eefc');
+    scores.slice(0, 5).forEach((s, i) => {
+      const y = 516 + i * 24;
+      txt((i + 1) + '. ' + s.name, 150, y, 17, i === 0 ? '#fbf236' : '#fff', 'left');
+      txt(String(s.score).padStart(6, '0'), W - 150, y, 17, i === 0 ? '#fbf236' : '#fff', 'right');
+    });
+  }
+  if (Math.floor(time * 2) % 2) txt('SPATIE OF KLIK OM TE STARTEN', cx, 652, 20, '#fff');
 }
 function drawGameOver() {
   ctx.fillStyle = 'rgba(15,26,43,.82)'; ctx.fillRect(0, TS, W, ROWS * TS);
   txt('GAME OVER', W / 2, 280, 50, '#5fcde4');
-  txt('PUNTEN ' + score, W / 2, 340, 26, '#fbf236');
+  txt('PUNTEN ' + solo().score, W / 2, 340, 26, '#fbf236');
   txt('Iedereen is naar huis. Jij ruimt op.', W / 2, 384, 16, '#e3eefc');
   if (!document.getElementById('nameEntry').classList.contains('open') && Math.floor(time * 2) % 2)
     txt('DRUK OP SPATIE', W / 2, 470, 20, '#fff');
+}
+function drawRaceOver() {
+  if (overT < 1.2) return;                        // eerst even de borden laten zien
+  const CW = cv.width, cx = CW / 2, loser = players.find(q => q !== winner);
+  ctx.fillStyle = 'rgba(15,26,43,.9)'; ctx.fillRect(CW / 2 - 330, 150, 660, 400);
+  ctx.fillStyle = SIDE_COLOR[winner.side]; ctx.fillRect(CW / 2 - 330, 150, 660, 4);
+  txt(winner.ch.name + ' WINT!', cx, 210, 50, SIDE_COLOR[winner.side]);
+  txt("5 BABY'S IN BED IN " + fmtT(raceT), cx, 268, 24, '#fff');
+  if (newRecord) txt('NIEUW RECORD!', cx, 304, 22, Math.floor(time * 6) % 2 ? '#fbf236' : '#99e550');
+  const ld = loser.filled.filter(Boolean).length;
+  const line = loser.ch.name + ' HAD ER ' + ld + ' VAN DE 5. ' + (ld >= 4 ? 'HEEL KNAP. NIET KNAP GENOEG.' : ld >= 2 ? 'DE REST STUITERT NOG.' : "DIE BABY'S ZIJN NOG KLAARWAKKER.");
+  txt(line, cx, 350, fitSize(line, 18, 620), '#e3eefc');
+  txt('ONDERUIT: ' + winner.ch.name + ' ' + winner.deaths + 'X, ' + loser.ch.name + ' ' + loser.deaths + 'X', cx, 386, 16, '#9badb7');
+  txt('Wie verliest, doet vannacht de voeding.', cx, 440, 18, '#5fcde4');
+  if (overT > 2 && Math.floor(time * 2) % 2) txt('SPATIE: TERUG NAAR HET BEGIN', cx, 510, 20, '#fff');
 }
 
 /* =====================================================================
@@ -952,7 +1070,7 @@ function drawGameOver() {
 const nameEntry = document.getElementById('nameEntry'), nameInput = document.getElementById('nameInput');
 function openNameEntry() {
   if (state !== 'gameover') return;
-  document.getElementById('finalScore').textContent = 'PUNTEN ' + score;
+  document.getElementById('finalScore').textContent = 'PUNTEN ' + solo().score;
   nameInput.value = localStorage.getItem('luierloop_lastname') || '';
   nameEntry.classList.add('open'); setTimeout(() => nameInput.focus(), 50);
 }
@@ -960,7 +1078,7 @@ function closeNameEntry(save) {
   if (save) {
     const name = (nameInput.value.trim() || 'ANONIEM').toUpperCase().slice(0, 12);
     try { localStorage.setItem('luierloop_lastname', name); } catch (e) {}
-    scores.push({name, score, level, as: player().id}); scores.sort((a, b) => b.score - a.score); scores = scores.slice(0, 10);
+    scores.push({name, score: solo().score, level, as: solo().ch.id}); scores.sort((a, b) => b.score - a.score); scores = scores.slice(0, 10);
     try { localStorage.setItem(STORE_SCORES, JSON.stringify(scores)); } catch (e) {}
   }
   nameEntry.classList.remove('open'); state = 'title'; cv.focus();
@@ -1075,16 +1193,20 @@ function removeBackground(px, w, h) {
 /* =====================================================================
    BESTURING
    ===================================================================== */
-const DIRS = {ArrowUp:[0,-1], w:[0,-1], W:[0,-1], ArrowDown:[0,1], s:[0,1], ArrowLeft:[-1,0], a:[-1,0], A:[-1,0], ArrowRight:[1,0], d:[1,0], D:[1,0]};
+// In de race speelt links met WASD en rechts met de pijltjes; solo mag allebei.
+const WASD = {w:[0,-1], W:[0,-1], s:[0,1], S:[0,1], a:[-1,0], A:[-1,0], d:[1,0], D:[1,0]};
+const ARROWS = {ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0]};
+const DIRS = {...WASD, ...ARROWS};
 function startOrContinue() {
   initAudio();
   if (state === 'title') newGame();
   else if (state === 'gameover' && !nameEntry.classList.contains('open')) state = 'title';
+  else if (state === 'raceover' && overT > 2) state = 'title';
   else if (state === 'paused') state = pausedFrom;
 }
 function togglePause() {
   if (state === 'paused') state = pausedFrom;
-  else if (['play', 'dying', 'levelup'].includes(state)) { pausedFrom = state; state = 'paused'; }
+  else if (['play', 'levelup', 'countdown'].includes(state)) { pausedFrom = state; state = 'paused'; }
 }
 function selectChar(d) { const n = CONFIG.characters.length; charIdx = (charIdx + d + n) % n; sfx('select'); }
 function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
@@ -1100,42 +1222,52 @@ addEventListener('keydown', e => {
   if (k === 'p' || k === 'P' || k === 'Escape') return togglePause();
   if (state === 'title') {
     if (k === 's' || k === 'S') return openStudio();
+    if (k === '1') return setMode(1);
+    if (k === '2') return setMode(2);
+    if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'w' || k === 'W') return setMode(3 - mode);
     if (DIRS[k] && DIRS[k][0]) return selectChar(DIRS[k][0]);
   }
   if (k === ' ' || k === 'Enter') return startOrContinue();
-  if (DIRS[k] && !e.repeat && state !== 'paused') move(DIRS[k][0], DIRS[k][1]);
+  if (e.repeat || state === 'paused') return;
+  if (mode === 2) {
+    if (WASD[k]) move(players[0], WASD[k][0], WASD[k][1]);
+    else if (ARROWS[k]) move(players[1], ARROWS[k][0], ARROWS[k][1]);
+  } else if (DIRS[k]) move(solo(), DIRS[k][0], DIRS[k][1]);
 });
 cv.addEventListener('click', e => {
   if (state === 'title') {
     const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
-    const hit = PORTRAITS().find(p => Math.abs(x - p.x) < 62 && y > 168 && y < 336);
+    const btn = MODE_BTNS().find(b => Math.abs(x - b.x) < 110 && Math.abs(y - 170) < 16);
+    if (btn) { initAudio(); setMode(btn.m); return; }
+    const hit = PORTRAITS().find(p => Math.abs(x - p.x) < 62 && y > 188 && y < 356);
+    if (hit && mode === 2) { initAudio(); selectChar(1); return; }
     if (hit && hit.i !== charIdx) { initAudio(); charIdx = hit.i; sfx('select'); return; }
   }
-  if (state === 'title' || state === 'gameover') startOrContinue();
+  if (state === 'title' || state === 'gameover' || state === 'raceover') startOrContinue();
 });
 let touchStart = null;
 cv.addEventListener('touchstart', e => { touchStart = e.touches[0]; }, {passive: true});
 cv.addEventListener('touchend', e => {
   if (!touchStart || state !== 'play') { touchStart = null; return; }
   const t = e.changedTouches[0], dx = t.clientX - touchStart.clientX, dy = t.clientY - touchStart.clientY; touchStart = null;
-  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return move(0, -1);
-  if (Math.abs(dx) > Math.abs(dy)) move(Math.sign(dx), 0); else move(0, Math.sign(dy));
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return move(solo(), 0, -1);
+  if (Math.abs(dx) > Math.abs(dy)) move(solo(), Math.sign(dx), 0); else move(solo(), 0, Math.sign(dy));
 });
 document.querySelectorAll('#pad button').forEach(b => b.addEventListener('pointerdown', e => {
   e.preventDefault(); initAudio();
   const d = {up:[0,-1], down:[0,1], left:[-1,0], right:[1,0]}[b.dataset.d];
   if (state === 'title' && d[0]) return selectChar(d[0]);
   if (state !== 'play') return startOrContinue();
-  move(d[0], d[1]);
+  move(solo(), d[0], d[1]);
 }));
-addEventListener('blur', () => { if (state === 'play') togglePause(); });
+addEventListener('blur', () => { if (state === 'play' || state === 'countdown') togglePause(); });
 
 /* =====================================================================
    LUS
    ===================================================================== */
 function fit() {
-  const s = Math.min(innerWidth / W, innerHeight / H) * 0.96;
-  cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
+  const s = Math.min(innerWidth / cv.width, innerHeight / H) * 0.96;
+  cv.style.width = Math.floor(cv.width * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
 }
 addEventListener('resize', fit); fit();
 buildLanes(1);

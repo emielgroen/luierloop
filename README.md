@@ -8,18 +8,20 @@ the bath on nursing pillows, sponges and rubber ducks to put 5 babies to bed.
 
 1. Copy the whole `diaper-dash` folder to the party laptop (a USB stick is fine).
 2. Double-click `index.html`. It opens in Chrome, Edge or Firefox. No internet or install needed.
-3. Press **F** for fullscreen, pick Eline or Jim with left/right, then press **Space**.
+3. Press **F** for fullscreen. Up/down (or **1**/**2**) picks 1 player or 2 players (race),
+   left/right picks Eline or Jim (in the race: who plays on which side), then press **Space**.
 
 | Key | What it does |
 |---|---|
-| Arrows / WASD | Move one step (left/right on the title screen picks the character) |
+| Arrows / WASD | Move one step. In the race the left player uses WASD, the right player the arrows |
+| Up/down or 1/2 (title screen) | 1 player or 2 players (race) |
 | Space / Enter / click | Start, continue |
 | P or Esc | Pause |
 | M | Sound on/off |
 | F | Fullscreen |
 | S (title screen) | Sprite studio (swap in your own images) |
 
-The leaderboard (top 10, with names) is stored in the browser on that laptop, so play the whole party on one laptop.
+The leaderboard (top 10, with names) and the fastest races are stored in the browser on that laptop, so play the whole party on one laptop.
 
 ## How it plays
 
@@ -32,6 +34,18 @@ The leaderboard (top 10, with names) is stored in the browser on that laptop, so
 - All 5 cribs full: +1000 and the next level, where everything is faster.
 - Ducks that blink are about to dive under.
 
+## 2 players: the race
+
+Two boards side by side on one keyboard: the left player uses **WASD**, the right player the **arrows**.
+After a 3-2-1 countdown both race to put 5 babies to bed; whoever does it first wins. Both boards share the
+same traffic (same relatives, bakfietsen and ducks at the same moment), so it's fair.
+
+- Rescuers are unlimited in the race, but falling costs time: a guest helps you up (2.4 seconds) and you start
+  again on the doormat, like Frogger. Your babies stay in bed.
+- The nap timer still counts: if it runs out, the baby wakes up and you go back to the start.
+- The results screen shows the winning time, how many babies the other had, and how often each fell.
+  The title screen lists the 5 fastest races.
+
 ## Personalising
 
 Open `index.html` in a text editor (Notepad is fine). Near the top is `CONFIG`:
@@ -42,6 +56,8 @@ subtitle:   'EEN BABYSHOWER-GAME VOOR ELINA & JIM',
 family: ['OMA', 'OPA', 'TANTE', ...],   // <- the guest list: everyone at the baby shower
 helpers:    3,                          // rescuers per game
 napSeconds: 40,                         // more = easier
+raceBackToStart: true,                  // race: back to the doormat after falling (false = stay on your row)
+raceDeathSeconds: 2.4,                  // race: how long a fall costs
 ```
 
 ## Sprites
