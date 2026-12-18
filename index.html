@@ -81,9 +81,11 @@ const CONFIG = {
   helpers:    3,           // hoeveel redders je per spel krijgt
   napSeconds: 40,          // seconden per baby voordat hij wakker wordt
   extraHelperEvery: 5000,  // punten voor een extra redder
-  // 2 spelers (race): redders zijn onbeperkt, maar onderuitgaan kost tijd.
-  raceBackToStart: true,   // true = na een ongeluk terug naar de deurmat (zoals Frogger); false = je blijft op je rij
-  raceDeathSeconds: 2.4,   // hoe lang je stilstaat terwijl iemand je komt helpen
+  // 2 spelers (race): je hebt redders die je snel weer op je benen zetten, op dezelfde rij.
+  // Zijn ze op, dan krijg je strafseconden, begin je weer bij de deurmat en komen er nieuwe redders.
+  raceHelpers: 3,          // redders per ronde in de race
+  racePenalty: 10,         // strafseconden als je redders op zijn
+  raceRescueSpeed: 2,      // hoeveel sneller het redden gaat dan solo (2 = ongeveer 1,6 seconde stilstaan)
   music:      true,
 };
 
@@ -638,12 +640,13 @@ const hiScore = () => Math.max(solo() ? solo().score : 0, scores.length ? scores
 const sideChar = side => CONFIG.characters[(charIdx + side) % CONFIG.characters.length];
 const SIDE_COLOR = ['#fbf236', '#5fcde4'];
 const SIDE_KEYS = ['WASD', 'PIJLTJES'];
+const sideLabel = side => sidePad[side] != null && pads[sidePad[side]] ? SIDE_KEYS[side] + ' / ' + pads[sidePad[side]].label : SIDE_KEYS[side];
 const fmtT = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0');
 
 function makePlayer(ch, side) {
   const p = {ch, side, score: 0, nextHelper: CONFIG.extraHelperEvery, helpers: [], helperPool: [],
     filled: [false, false, false, false, false], popups: [], coffee: null, pacifier: null, bonusTimer: 8,
-    phase: 'play', deathT: 0, deathDur: 0, deathMsg: '', deathCause: '', rescuer: null, rescueLine: '', rescueSprite: 'oma', deaths: 0};
+    phase: 'play', penalty: 0, penalties: 0, total: 0, finishedAt: 0, deathT: 0, deathDur: 0, deathSpeed: 1, deathMsg: '', deathCause: '', rescuer: null, rescueLine: '', rescueSprite: 'oma', deaths: 0};
   resetPlayer(p);
   return p;
 }
@@ -663,11 +666,16 @@ function newGame() {
   level = 1;
   players = [];
   for (let side = 0; side < mode; side++) players.push(makePlayer(sideChar(side), side));
-  if (mode === 1) for (let i = 0; i < CONFIG.helpers; i++) solo().helpers.push(drawHelperName(solo()));
+  for (const p of players) refillHelpers(p);
   buildLanes(level);
   if (mode === 2) { state = 'countdown'; countT = 3; raceT = 0; goT = 0; winner = null; newRecord = false; sfx('select'); }
   else state = 'play';
 }
+function refillHelpers(p) {
+  const n = mode === 2 ? CONFIG.raceHelpers : CONFIG.helpers;
+  while (p.helpers.length < n) p.helpers.push(drawHelperName(p));
+}
+const ownTime = p => p.phase === 'done' ? p.total : raceT + p.penalty;
 function resetPlayer(p) {
   p.px = 6; p.row = 12; p.bestRow = 12; p.napLeft = CONFIG.napSeconds; p.hop = 0; p.safeT = 0; p.hopFromX = p.px; p.hopFromRow = p.row;
 }
@@ -705,7 +713,7 @@ function reachTop(p) {
   if (p.pacifier && p.pacifier.slot === i) { addScore(p, 200); popup(p, 'SPEEN +200', CRIBS[i], 2, '#5fcde4'); p.pacifier = null; }
   sfx('crib');
   if (p.filled.every(Boolean)) {
-    if (mode === 2) return finishRace(p);
+    if (mode === 2) return playerDone(p);
     addScore(p, 1000); sfx('level');
     bannerText = "ALLE BABY'S SLAPEN!"; bannerT = 2.5; state = 'levelup';
   } else resetPlayer(p);
@@ -713,22 +721,29 @@ function reachTop(p) {
 function die(p, cause) {
   if (state !== 'play' || p.phase !== 'play') return;
   p.phase = 'dying'; p.deathT = 0; p.deathCause = cause; p.deathMsg = pick(DEATH[cause] || DEATH.wall); p.deaths++;
-  p.rescuer = mode === 2 ? drawHelperName(p) : p.helpers.length ? p.helpers[0] : null;
+  p.rescuer = p.helpers.length ? p.helpers[0] : null;
   p.rescueLine = pick(RESCUE); p.rescueSprite = pick(RELATIVES);
-  p.deathDur = p.rescuer ? (mode === 2 ? CONFIG.raceDeathSeconds : 3.2) : 1.8;
+  p.deathDur = p.rescuer ? 3.2 : 1.8;                // in animatie-seconden; de race speelt sneller af
+  p.deathSpeed = mode === 2 ? CONFIG.raceRescueSpeed : 1;
+  rumble(p, cause === 'water' || cause === 'drift' ? 0.4 : 0.9);
   if (cause === 'water' || cause === 'drift') sfx('splash');
   else if (cause === 'timeout') sfx('cry');
   else if (cause === 'wall' || cause === 'taken') sfx('bonk');
   else if (cause === 'bakfiets') sfx('bell');
   else sfx('squish');
-  if (p.rescuer) setTimeout(() => p.phase === 'dying' && sfx('rescue'), 1300);
+  if (p.rescuer) setTimeout(() => p.phase === 'dying' && sfx('rescue'), 1300 / p.deathSpeed);
 }
 function afterDeath(p) {
-  if (!p.rescuer) return gameOver();
+  if (!p.rescuer && mode === 1) return gameOver();
   p.phase = 'play';
-  if (mode === 2 && CONFIG.raceBackToStart) { resetPlayer(p); p.safeT = 1; return; }   // race: terug naar de deurmat
+  if (!p.rescuer) {                                  // race: redders op = strafseconden, opnieuw beginnen
+    p.penalty += CONFIG.racePenalty; p.penalties++;
+    refillHelpers(p); resetPlayer(p); p.safeT = 1;
+    popup(p, '+' + CONFIG.racePenalty + ' SEC STRAF. NIEUWE HULP!', 6, 10, '#d95763');
+    return;
+  }
   // Gered: je blijft op dezelfde rij staan en bent even onkwetsbaar.
-  if (mode === 1) p.helpers.shift();
+  p.helpers.shift();
   p.napLeft = CONFIG.napSeconds; p.hop = 0; p.safeT = 2;
   if (p.row === 0) p.row = 1;
   p.px = Math.max(0, Math.min(COLS - 1, p.px));
@@ -754,11 +769,26 @@ function gameOver() {
   const qualifies = s > 0 && (scores.length < 10 || s > scores[scores.length - 1].score);
   if (qualifies) setTimeout(openNameEntry, 900);
 }
+// Wie het eerst klaar is, is nog niet per se de winnaar: strafseconden tellen mee.
+// De race stopt zodra de ander de eindtijd niet meer kan verbeteren.
+function playerDone(p) {
+  p.phase = 'done'; p.finishedAt = raceT; p.total = raceT + p.penalty; sfx('level');
+  const other = players.find(q => q !== p);
+  if (other.phase !== 'done') popup(other, p.ch.name + ' IS KLAAR: ' + fmtT(p.total) + '. JIJ BENT NOG!', 6, 6, SIDE_COLOR[p.side]);
+  checkRaceEnd();
+}
+function checkRaceEnd() {
+  const done = players.filter(q => q.phase === 'done');
+  if (!done.length) return;
+  if (done.length === 2) return finishRace(done.sort((a, b) => a.total - b.total || a.finishedAt - b.finishedAt)[0]);
+  const other = players.find(q => q !== done[0]);
+  if (raceT + other.penalty >= done[0].total) finishRace(done[0]);
+}
 function finishRace(p) {
-  state = 'raceover'; winner = p; p.phase = 'done'; overT = 0; sfx('level');
+  state = 'raceover'; winner = p; overT = 0; sfx('level');
   const loser = players.find(q => q !== p);
-  newRecord = !races.length || raceT < races[0].t;
-  races.push({name: p.ch.name, vs: loser.ch.name, t: raceT, deaths: p.deaths});
+  newRecord = !races.length || p.total < races[0].t;
+  races.push({name: p.ch.name, vs: loser.ch.name, t: p.total, deaths: p.deaths});
   races.sort((a, b) => a.t - b.t); races = races.slice(0, 10);
   try { localStorage.setItem(STORE_RACES, JSON.stringify(races)); } catch (e) {}
 }
@@ -778,8 +808,9 @@ function update(dt) {
     for (const p of players) {
       if (state !== 'play') break;                 // de ander is net gefinisht
       if (p.phase === 'play') updatePlay(p, dt);
-      else if (p.phase === 'dying') { p.deathT += dt; if (p.deathT >= p.deathDur) afterDeath(p); }
+      else if (p.phase === 'dying') { p.deathT += dt * p.deathSpeed; if (p.deathT >= p.deathDur) afterDeath(p); }
     }
+    if (mode === 2 && state === 'play') checkRaceEnd();
   } else if (state === 'levelup') { bannerT -= dt; if (bannerT <= 0) nextLevel(); }
   else if (state === 'raceover') overT += dt;
 }
@@ -853,7 +884,7 @@ function render() {
 
   if (state === 'levelup') banner(bannerText, '#99e550', 'LEVEL ' + (level + 1) + ': ALLES GAAT SNELLER. NET ALS ECHT.');
   if (state === 'countdown') banner(String(Math.ceil(countT)), '#fbf236',
-    players.map(p => p.ch.name + ': ' + SIDE_KEYS[p.side]).join('     ') + "     5 BABY'S IN BED. WIE IS ER HET EERST?", CW);
+    players.map(p => p.ch.name + ': ' + sideLabel(p.side)).join('     ') + "     5 BABY'S IN BED. WIE IS ER HET EERST?", CW);
   if (state === 'play' && goT > 0) txt('GO!', CW / 2, FY + 6.5 * TS, 72, '#99e550');
   if (state === 'paused') banner('PAUZE', '#fbf236', 'DRUK OP P OM VERDER TE GAAN', CW);
   if (state === 'title') drawTitle();
@@ -917,12 +948,14 @@ function renderBoard(p, side) {
 
   if (p && p.phase === 'dying' && (state === 'play' || state === 'paused')) {
     if (p.rescuer && p.deathT > 1.1) banner(p.rescuer + ' SCHIET TE HULP!', '#99e550', p.rescuer + ' ' + p.rescueLine);
-    else banner(p.deathMsg, '#5fcde4', p.rescuer ? null : 'GEEN REDDERS MEER...');
+    else banner(p.deathMsg, '#5fcde4', p.rescuer ? null : mode === 2 ? 'GEEN HULP MEER. +' + CONFIG.racePenalty + ' SEC STRAF.' : 'GEEN REDDERS MEER...');
   }
+  if (p && p.phase === 'done' && state === 'play') banner('KLAAR! ' + fmtT(p.total), SIDE_COLOR[side],
+    p.penalty ? 'WAARVAN ' + p.penalty + ' SEC STRAF. EVEN AFWACHTEN...' : 'GEEN STRAF. EVEN AFWACHTEN...');
   if (p && state === 'raceover' && overT < 1.2) {
     const won = p === winner;
     banner(won ? 'GEWONNEN!' : 'NET TE LAAT.', won ? '#99e550' : '#d95763',
-      won ? "5 BABY'S IN BED IN " + fmtT(raceT) : p.filled.filter(Boolean).length + " VAN DE 5 BABY'S SLAPEN. DE REST NIET.");
+      won ? "5 BABY'S IN BED IN " + fmtT(p.total) : p.phase === 'done' ? 'KLAAR IN ' + fmtT(p.total) : p.filled.filter(Boolean).length + " VAN DE 5 BABY'S SLAPEN. DE REST NIET.");
   }
 }
 
@@ -976,10 +1009,16 @@ function drawRaceHud(p, side) {
   ctx.fillStyle = '#0f1a2b'; ctx.fillRect(0, 0, W, TS); ctx.fillRect(0, FY + ROWS * TS, W, TS);
   const ch = p ? p.ch : sideChar(side), done = p ? p.filled.filter(Boolean).length : 0;
   txt(ch.name, 12, 25, 20, SIDE_COLOR[side], 'left');
-  txt('TIJD ' + fmtT(state === 'title' ? 0 : raceT), W / 2, 25, 18, '#fff');
+  const other = p && players.find(q => q !== p && q.phase === 'done');
+  let clock = 'TIJD ' + fmtT(p && state !== 'title' ? ownTime(p) : 0);
+  if (p && p.penalty) clock += ' (+' + p.penalty + ')';
+  if (other && p.phase !== 'done') clock += ' / HAAL ' + fmtT(other.total);
+  txt(clock, W / 2 + 10, 25, fitSize(clock, 18, 330), other && p.phase !== 'done' ? '#fbf236' : '#fff');
   txt("BABY'S " + done + '/5', W - 12, 25, 18, '#99e550', 'right');
   const by = FY + ROWS * TS;
-  txt(SIDE_KEYS[side], 10, by + 25, 16, SIDE_COLOR[side], 'left');
+  txt(sideLabel(side), 10, by + 25, fitSize(sideLabel(side), 16, 168), SIDE_COLOR[side], 'left');
+  const n = p ? p.helpers.length : CONFIG.raceHelpers;
+  for (let i = 0; i < Math.min(n, 3); i++) draw('bottle', 186 + i * 26, by + 8, 32, 32);
   drawNapBar(p, by);
 }
 
@@ -1011,13 +1050,15 @@ function drawTitle() {
     if (sel) { ctx.strokeStyle = frame; ctx.lineWidth = 4; ctx.strokeRect(p.x - 62, 188, 124, 168); }
     drawParent(p.c.id, p.x - 56, 202 + bob, 112, false, sel ? 1 : 0.45);
     txt(p.c.name, p.x, 334, 22, sel ? '#fff' : '#9badb7');
-    if (mode === 2) txt(SIDE_KEYS[p.side], p.x, 376, 18, SIDE_COLOR[p.side]);
+    if (mode === 2) txt(sideLabel(p.side), p.x, 376, 18, SIDE_COLOR[p.side]);
   }
   if (mode === 2) {
     txt('VS', cx, 272, 40, '#d95763');
-    txt('<  >  WISSEL VAN KANT     ^ v  1 OF 2 SPELERS', cx, 410, 15, '#9badb7');
+    const waiting = Object.keys(pads).map(Number).some(i => padSide(i) < 0) && sidePad.includes(null);
+    if (waiting) txt('CONTROLLER? DRUK OP EEN KNOP OM MEE TE DOEN', cx, 410, 16, Math.floor(time * 3) % 2 ? '#fbf236' : '#fff');
+    else txt('<  >  WISSEL VAN KANT     ^ v  1 OF 2 SPELERS', cx, 410, 15, '#9badb7');
     txt("Tegelijk, naast elkaar, zelfde chaos. Wie heeft het eerst vijf baby's in bed?", cx, 440, 16, '#e3eefc');
-    txt(CONFIG.raceBackToStart ? 'Onderuit? Een gast helpt je op, maar je begint weer bij de deurmat.' : 'Onderuit? Een gast helpt je op. Dat kost tijd.', cx, 462, 16, '#e3eefc');
+    txt('Onderuit? Een gast helpt je snel op. Hulp op? +' + CONFIG.racePenalty + ' sec straf, terug naar de deurmat.', cx, 462, 16, '#e3eefc');
     txt('SNELSTE RACES', cx, 500, 20, '#99e550');
     if (!races.length) txt('Nog geen races. Wie durft?', cx, 532, 16, '#e3eefc');
     races.slice(0, 5).forEach((r, i) => {
@@ -1029,7 +1070,7 @@ function drawTitle() {
     txt('<  >  KIES WIE ER LOOPT     ^ v  1 OF 2 SPELERS', cx, 376, 15, '#9badb7');
     txt('Steek het huis over, ontwijk de chaos', cx, 404, 16, '#e3eefc');
     txt("en leg vijf baby's in bed. Hoe moeilijk kan het zijn?", cx, 424, 16, '#e3eefc');
-    txt('PIJLTJES/WASD  P pauze  M geluid  F scherm  S sprites', cx, 452, 13, '#9badb7');
+    txt('PIJLTJES/WASD/CONTROLLER  P pauze  M geluid  F scherm  S sprites', cx, 452, 13, '#9badb7');
     txt('TOPSCORES', cx, 488, 20, '#99e550');
     if (!scores.length) txt('Nog geen scores. Wie durft?', cx, 520, 16, '#e3eefc');
     scores.slice(0, 5).forEach((s, i) => {
@@ -1054,12 +1095,15 @@ function drawRaceOver() {
   ctx.fillStyle = 'rgba(15,26,43,.9)'; ctx.fillRect(CW / 2 - 330, 150, 660, 400);
   ctx.fillStyle = SIDE_COLOR[winner.side]; ctx.fillRect(CW / 2 - 330, 150, 660, 4);
   txt(winner.ch.name + ' WINT!', cx, 210, 50, SIDE_COLOR[winner.side]);
-  txt("5 BABY'S IN BED IN " + fmtT(raceT), cx, 268, 24, '#fff');
+  const wl = "5 BABY'S IN BED IN " + fmtT(winner.total) + (winner.penalty ? ' (MET ' + winner.penalty + ' SEC STRAF)' : '');
+  txt(wl, cx, 268, fitSize(wl, 24, 620), '#fff');
   if (newRecord) txt('NIEUW RECORD!', cx, 304, 22, Math.floor(time * 6) % 2 ? '#fbf236' : '#99e550');
   const ld = loser.filled.filter(Boolean).length;
-  const line = loser.ch.name + ' HAD ER ' + ld + ' VAN DE 5. ' + (ld >= 4 ? 'HEEL KNAP. NIET KNAP GENOEG.' : ld >= 2 ? 'DE REST STUITERT NOG.' : "DIE BABY'S ZIJN NOG KLAARWAKKER.");
+  const line = loser.phase === 'done' ? loser.ch.name + ' WAS ' + (loser.finishedAt < winner.finishedAt ? 'EERDER BINNEN, MAAR DE STRAF TELT: ' : 'OOK KLAAR: ') + fmtT(loser.total) + '.'
+    : loser.ch.name + ' HAD ER ' + ld + ' VAN DE 5. ' + (ld >= 4 ? 'HEEL KNAP. NIET KNAP GENOEG.' : ld >= 2 ? 'DE REST STUITERT NOG.' : "DIE BABY'S ZIJN NOG KLAARWAKKER.");
   txt(line, cx, 350, fitSize(line, 18, 620), '#e3eefc');
-  txt('ONDERUIT: ' + winner.ch.name + ' ' + winner.deaths + 'X, ' + loser.ch.name + ' ' + loser.deaths + 'X', cx, 386, 16, '#9badb7');
+  const stats = q => q.ch.name + ' ' + q.deaths + 'X ONDERUIT, ' + q.penalty + ' SEC STRAF';
+  txt(stats(winner) + '  ·  ' + stats(loser), cx, 386, fitSize(stats(winner) + '  ·  ' + stats(loser), 16, 620), '#9badb7');
   txt('Wie verliest, doet vannacht de voeding.', cx, 440, 18, '#5fcde4');
   if (overT > 2 && Math.floor(time * 2) % 2) txt('SPATIE: TERUG NAAR HET BEGIN', cx, 510, 20, '#fff');
 }
@@ -1262,6 +1306,77 @@ document.querySelectorAll('#pad button').forEach(b => b.addEventListener('pointe
 }));
 addEventListener('blur', () => { if (state === 'play' || state === 'countdown') togglePause(); });
 
+
+/* =====================================================================
+   CONTROLLERS: PS4, PS5 en Switch Pro via Bluetooth (Gamepad API, 'standard' indeling)
+   Knoppen: kruisje/B (onder) of rondje/A (rechts) = start, Options/+ = pauze,
+   d-pad of linker stick = lopen. In de race kiest elke controller een kant door op een knop te drukken.
+   ===================================================================== */
+const pads = {};                 // gamepad.index -> {label, prev: {knop: ingedrukt}}
+const sidePad = [null, null];    // welke controller bij welke kant hoort (race)
+function padLabel(gp) {
+  const id = gp.id.toLowerCase();
+  if (id.includes('dualsense') || /054c.*0(ce6|df2)/.test(id)) return 'PS5';
+  if (id.includes('054c') || id.includes('dualshock') || id.includes('wireless controller')) return 'PS4';
+  if (id.includes('057e') || id.includes('pro controller') || id.includes('nintendo')) return 'SWITCH';
+  return 'CONTROLLER';
+}
+function padSide(index) { return sidePad.indexOf(index); }
+function rumble(p, strength) {
+  const idx = mode === 2 ? sidePad[p.side] : Object.keys(pads).map(Number);
+  for (const i of [].concat(idx)) {
+    const gp = i != null && navigator.getGamepads && navigator.getGamepads()[i];
+    try { gp && gp.vibrationActuator && gp.vibrationActuator.playEffect('dual-rumble', {duration: 220, strongMagnitude: strength, weakMagnitude: strength * 0.6}); } catch (e) {}
+  }
+}
+addEventListener('gamepadconnected', e => {
+  pads[e.gamepad.index] = {label: padLabel(e.gamepad), prev: {}};
+  sfx('select');
+});
+addEventListener('gamepaddisconnected', e => {
+  delete pads[e.gamepad.index];
+  const side = padSide(e.gamepad.index);
+  if (side >= 0) sidePad[side] = null;
+  if (state === 'play' || state === 'countdown') togglePause();     // controller weg (batterij leeg?): even pauze
+});
+function padPress(index, btn) {
+  initAudio();
+  const dir = {up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0]}[btn];
+  if (nameEntry.classList.contains('open')) { if (btn === 'ok') closeNameEntry(true); return; }
+  if (studio.classList.contains('open')) return;
+  if (btn === 'start') { if (state === 'title' || state === 'gameover' || state === 'raceover') return startOrContinue(); return togglePause(); }
+  if (state === 'title') {
+    if (mode === 2 && padSide(index) < 0) {          // nieuwe controller: neem de eerste vrije kant
+      const free = sidePad.indexOf(null);
+      if (free >= 0) { sidePad[free] = index; sfx('rescue'); rumble({side: free}, 0.5); return; }
+    }
+    if (btn === 'up' || btn === 'down') return setMode(3 - mode);
+    if (btn === 'left' || btn === 'right') return selectChar(dir[0]);
+    if (btn === 'ok') return startOrContinue();
+    return;
+  }
+  if (btn === 'ok' && state !== 'play' && state !== 'countdown') return startOrContinue();
+  if (!dir || state !== 'play') return;
+  if (mode === 1) return move(solo(), dir[0], dir[1]);
+  const side = padSide(index);
+  if (side >= 0) move(players[side], dir[0], dir[1]);
+}
+function pollPads() {
+  if (!navigator.getGamepads) return;
+  for (const gp of navigator.getGamepads()) {
+    if (!gp) continue;
+    const pad = pads[gp.index] || (pads[gp.index] = {label: padLabel(gp), prev: {}});
+    const b = i => !!(gp.buttons[i] && gp.buttons[i].pressed);
+    const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+    const now = {
+      up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, left: b(14) || ax < -0.6, right: b(15) || ax > 0.6,
+      ok: b(0) || b(1), start: b(9),
+    };
+    for (const k in now) { if (now[k] && !pad.prev[k]) padPress(gp.index, k); }
+    pad.prev = now;
+  }
+}
+
 /* =====================================================================
    LUS
    ===================================================================== */
@@ -1274,7 +1389,7 @@ buildLanes(1);
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  update(dt); render(); requestAnimationFrame(frame);
+  pollPads(); update(dt); render(); requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 </script>
