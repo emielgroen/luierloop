@@ -47,6 +47,7 @@ same traffic (same relatives, bakfietsen and ducks at the same moment), so it's 
   on the same row, like in solo mode.
 - Out of rescuers? You stand still for **10 seconds** (a countdown shows on your board), then you go back to the
   doormat with 3 new rescuers. Your babies stay in bed.
+- Coffee on the safe middle row gives you an extra rescuer in a race (up to 5), since points don't count there.
 - The penalty is real waiting time, nothing is added to the clock: whoever gets all 5 babies in bed first, wins.
 - With the nap timer switched on, a baby waking up counts as a fall.
 - The results screen shows the winning time, the other player's result, falls and how many times each player had to sit out.
@@ -76,11 +77,13 @@ Open `index.html` in a text editor (Notepad is fine). Near the top is `CONFIG`:
 title:      'LUIERLOOP',
 subtitle:   'EEN BABYSHOWER-GAME VOOR ELINA & JIM',
 family: ['OMA', 'OPA', 'TANTE', ...],   // <- the guest list: everyone at the baby shower
+men: ['Emiel', 'Erik', ...],             // <- men arrive as grandpa/uncle, everyone else as grandma/aunt
 helpers:    3,                          // rescuers per game
 napTimer:   false,                      // true = babies wake up if you take too long
 napSeconds: 40,                         // more = easier (only with napTimer on)
 raceHelpers: 3,                         // race: rescuers before you get a penalty
 racePenalty: 10,                        // race: seconds you stand still when your rescuers run out
+raceMaxHelpers: 5,                      // race: most rescuers you can save up with coffee
 raceRescueSpeed: 2,                     // race: how much faster a rescue is than in solo
 ```
 

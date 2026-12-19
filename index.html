@@ -77,15 +77,18 @@ const CONFIG = {
   // Elk spel worden er willekeurig 'helpers' namen uit gekozen.
   family: ['Emiel', 'Sanna', 'Erik', 'Jurriaan', 'Malika', 'Bart', 'Tessa', 'Lotte', 'Paula', 'Rolien', 'Sam',
            'Leanne', 'Semna', 'Sandy', 'Maria', 'Anke', 'Lisa', 'Olga', 'Lisa', 'Wessel', 'Anouk', 'Benny'],
+  // Mannen komen als opa of oom aanlopen, alle andere namen als oma of tante.
+  men: ['Emiel', 'Erik', 'Jurriaan', 'Bart', 'Sam', 'Wessel', 'Benny', 'Jim'],
   // Speel je Eline, dan kan Jim je ook redden (en andersom). Dat regelt de game zelf.
   helpers:    3,           // hoeveel redders je per spel krijgt
   napTimer:   false,       // true = de baby wordt wakker als je te lang doet (balk DUTJE onderin)
   napSeconds: 40,          // seconden per baby voordat hij wakker wordt (alleen als napTimer aan staat)
   extraHelperEvery: 5000,  // punten voor een extra redder
   // 2 spelers (race): je hebt redders die je snel weer op je benen zetten, op dezelfde rij.
-  // Zijn ze op, dan krijg je strafseconden, begin je weer bij de deurmat en komen er nieuwe redders.
+  // Zijn ze op, dan sta je even stil, begin je weer bij de deurmat en komen er nieuwe redders.
   raceHelpers: 3,          // redders per ronde in de race
   deathNoteSeconds: 3.5,   // zo lang blijft de grap na een val nog in beeld
+  raceMaxHelpers: 5,       // race: met koffie kun je tot zoveel redders sparen
   racePenalty: 10,         // seconden stilstaan als je redders op zijn
   raceRescueSpeed: 2,      // hoeveel sneller het redden gaat dan solo (2 = ongeveer 1,6 seconde stilstaan)
   music:      true,
@@ -420,7 +423,7 @@ const SLOTS = [
   {id:'sponge',    w:2, name:'Badspons',           hint:'Vlot, 2 tegels breed.'},
   {id:'crib',      w:1, name:'Leeg wiegje',        hint:'Doel bovenaan.'},
   {id:'crib_full', w:1, name:'Wiegje met baby',    hint:'Doel, gevuld.'},
-  {id:'coffee',    w:1, name:'Koffie',             hint:'Bonus: +100 en +10 sec.'},
+  {id:'coffee',    w:1, name:'Koffie',             hint:'Bonus: +100 (race: extra redder).'},
   {id:'pacifier',  w:1, name:'Speen',              hint:'Bonus in een wiegje: +200.'},
   {id:'bottle',    w:1, name:'Flesje',             hint:'Icoon voor je redders.'},
   {id:'floor',     w:1, tile:true, span:2, name:'Vloertegel', hint:'Naadloos. Beslaat 2x2 vakjes.'},
@@ -711,6 +714,8 @@ function addScore(p, n) {
     popup(p, n2 + ' KOMT OOK LANGS!', 6, 6, '#99e550');
   }
 }
+const isMan = name => CONFIG.men.some(m => m.toUpperCase() === String(name).toUpperCase());
+const rescueSpriteFor = name => name && isMan(name) ? pick(['opa', 'oom']) : pick(['oma', 'tante']);
 function popup(p, text, x, r, color = '#fbf236') { p.popups.push({text, x, r, t: 1.4, color}); }
 
 function move(p, dx, dy) {
@@ -746,7 +751,8 @@ function die(p, cause) {
   if (state !== 'play' || p.phase !== 'play') return;
   p.phase = 'dying'; p.deathT = 0; p.deathCause = cause; p.deathMsg = pick(DEATH[cause] || DEATH.wall); p.deaths++;
   p.rescuer = p.helpers.length ? p.helpers[0] : null;
-  p.rescueLine = pick(RESCUE); p.rescueSprite = pick(RELATIVES);
+  p.rescueLine = pick(RESCUE); p.rescueSprite = rescueSpriteFor(p.rescuer);
+  p.msgT = CONFIG.deathNoteSeconds;                  // de grap blijft ook na het opstaan nog even staan
   p.deathDur = p.rescuer ? 3.2 : 1.8;                // in animatie-seconden; de race speelt sneller af
   p.deathSpeed = mode === 2 ? CONFIG.raceRescueSpeed : 1;
   rumble(p, cause === 'water' || cause === 'drift' ? 0.4 : 0.9);
@@ -759,7 +765,7 @@ function die(p, cause) {
 }
 function afterDeath(p) {
   if (!p.rescuer && mode === 1) return gameOver();
-  p.phase = 'play'; p.msgT = CONFIG.deathNoteSeconds;    // de grap blijft nog even staan
+  p.phase = 'play';
   if (!p.rescuer) {                                  // race: redders op = echt stilstaan, dan opnieuw beginnen
     p.phase = 'penalty'; p.penaltyT = CONFIG.racePenalty; p.penalties++;
     resetPlayer(p);
@@ -820,7 +826,7 @@ function update(dt) {
     if (goT > 0) goT -= dt;
     for (const p of players) {
       if (state !== 'play') break;                 // de ander is net gefinisht
-      if (p.msgT > 0) p.msgT -= dt;
+      if (p.msgT > 0 && p.phase !== 'dying') p.msgT -= dt;
       if (p.phase === 'play') updatePlay(p, dt);
       else if (p.phase === 'dying') { p.deathT += dt * p.deathSpeed; if (p.deathT >= p.deathDur) afterDeath(p); }
       else if (p.phase === 'penalty') {
@@ -865,8 +871,16 @@ function updatePlay(p, dt) {
     if (hit) return die(p, hit);
   }
   if (p.row === 6 && p.coffee && Math.round(p.px) === p.coffee.col) {
+    const col = p.coffee.col; p.coffee = null; sfx('pickup');
+    if (mode === 2) {                               // race: punten tellen niet, dus koffie = een extra redder
+      if (p.helpers.length < CONFIG.raceMaxHelpers) {
+        const n2 = drawHelperName(p); p.helpers.push(n2);
+        popup(p, 'KOFFIE! ' + n2 + ' KOMT OOK HELPEN', col, 6, '#99e550');
+      } else popup(p, 'KOFFIE! HULP IS AL VOL', col, 6, '#fbf236');
+      return;
+    }
     addScore(p, 100); p.napLeft = Math.min(CONFIG.napSeconds, p.napLeft + 10);
-    popup(p, CONFIG.napTimer ? 'KOFFIE! LAUW. +100 +10 SEC' : 'KOFFIE! LAUW. +100', p.coffee.col, 6, '#fbf236'); p.coffee = null; sfx('pickup');
+    popup(p, CONFIG.napTimer ? 'KOFFIE! LAUW. +100 +10 SEC' : 'KOFFIE! LAUW. +100', col, 6, '#fbf236');
   }
 }
 
@@ -1023,7 +1037,7 @@ function renderBoard(p, side) {
     if (p.rescuer && p.deathT > 1.1) banner(p.rescuer + ' SCHIET TE HULP!', '#99e550', p.rescuer + ' ' + p.rescueLine);
     else banner(p.deathMsg, '#5fcde4', p.rescuer ? null : mode === 2 ? 'GEEN HULP MEER. ' + CONFIG.racePenalty + ' SEC STILSTAAN.' : 'GEEN REDDERS MEER...');
   }
-  if (p && p.msgT > 0 && p.phase !== 'dying' && (state === 'play' || state === 'paused')) deathNote(p);
+  if (p && p.msgT > 0 && (state === 'play' || state === 'paused')) deathNote(p);
   if (p && p.phase === 'penalty' && (state === 'play' || state === 'paused'))
     banner('STRAF: ' + Math.max(1, Math.ceil(p.penaltyT)), '#d95763', 'GEEN HULP MEER. EVEN STILSTAAN...');
   if (p && state === 'raceover' && overT < 1.2) {
@@ -1091,16 +1105,17 @@ function drawRaceHud(p, side) {
   const by = FY + ROWS * TS;
   txt(sideLabel(side), 10, by + 25, fitSize(sideLabel(side), 16, 168), SIDE_COLOR[side], 'left');
   const n = p ? p.helpers.length : CONFIG.raceHelpers;
-  for (let i = 0; i < Math.min(n, 3); i++) draw('bottle', 186 + i * 26, by + 8, 32, 32);
+  for (let i = 0; i < Math.min(n, CONFIG.raceMaxHelpers); i++) draw('bottle', 186 + i * 26, by + 8, 32, 32);
   drawNapBar(p, by);
 }
 
 // Na een val blijft de grap nog even onderin het bord staan (doorzichtig, je speelt gewoon door).
 function deathNote(p) {
-  const a = Math.min(1, p.msgT / 0.6), y = FY + ROWS * TS - 26;
+  const a = Math.min(1, p.msgT / 0.6), y = FY + ROWS * TS - 32;
   ctx.save(); ctx.globalAlpha = a;
-  ctx.fillStyle = 'rgba(15,26,43,.75)'; ctx.fillRect(0, y, W, 26);
-  txt(p.deathMsg, W / 2, y + 18, fitSize(p.deathMsg, 15, W - 20), '#5fcde4');
+  ctx.fillStyle = 'rgba(15,26,43,.9)'; ctx.fillRect(0, y, W, 32);
+  ctx.fillStyle = '#5fcde4'; ctx.fillRect(0, y, W, 2);
+  txt(p.deathMsg, W / 2, y + 22, fitSize(p.deathMsg, 19, W - 20), '#fff');
   ctx.restore();
 }
 function banner(text, color, sub, w = W) {
