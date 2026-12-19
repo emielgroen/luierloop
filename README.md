@@ -102,5 +102,5 @@ Prompts for generating a matching sprite set with Gemini (Nano Banana) are in `S
 
 ## Backlog
 
-- Generate the sprites with `SPRITE-PROMPTS.md` and import them.
+- Generate the last three tiles (water, wall, mat) with `SPRITE-PROMPTS.md`; the other sprites are in `assets/`.
 

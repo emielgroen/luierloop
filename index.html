@@ -938,7 +938,8 @@ function renderBoard(p, side) {
         for (let k = 0; k < o.w; k++) draw('duck', (o.x + k) * TS, y + sink * 18, TS, TS, flip, warn ? 0.55 : 1 - sink * 0.5);
       } else {
         const bob = l.kind === 'family' ? Math.abs(Math.sin(time * 6 + o.x)) * -3 : 0;
-        draw(o.kind, o.x * TS, y + bob, o.w * TS, TS, flip && !RELATIVES.includes(o.kind));
+        if (RELATIVES.includes(o.kind)) drawParent(o.kind, o.x * TS, y + bob, TS, TS * 1.5);   // staand: steekt boven het vakje uit
+        else draw(o.kind, o.x * TS, y + bob, o.w * TS, TS, flip);
         if (o.kind === 'vacuum') {                    // draaiende zijborstels aan de voorkant
           const fx = o.x * TS + (l.v > 0 ? 42 : 6);
           ctx.strokeStyle = '#9badb7'; ctx.lineWidth = 2;
@@ -993,7 +994,7 @@ function drawPlayer(p) {
       const k2 = Math.min(1, (p.deathT - 1.1) / 0.8), fromLeft = vx > 5;
       const tx = fromLeft ? x - TS : x + TS, sx = fromLeft ? -TS : W;
       const hx = sx + (tx - sx) * k2, hb = k2 < 1 ? Math.abs(Math.sin(p.deathT * 14)) * -5 : 0;
-      draw(p.rescueSprite, hx, y + hb, TS, TS);
+      drawParent(p.rescueSprite, hx, y + hb, TS, TS * 1.5);
       if (k2 >= 1) txt('<3', (hx + x) / 2 + 24, y - 10 - (p.deathT * 10) % 10, 16, '#5fcde4');
     }
   } else if (p.safeT <= 0 || Math.floor(time * 12) % 2) drawParent(id, x, y, TS, carried);
