@@ -955,8 +955,23 @@ function renderBoard(p, side) {
 
   CRIBS.forEach((c, i) => {
     const full = p && p.filled[i];
+    // Vol = licht uit: donkerblauw vakje, maantje en zzz. Leeg = zacht geel licht dat je uitnodigt.
+    if (full) {
+      ctx.fillStyle = 'rgba(30,38,92,.82)'; ctx.fillRect(c * TS + 1, FY + 1, TS - 2, TS - 2);
+      ctx.strokeStyle = '#5b6ee1'; ctx.lineWidth = 2; ctx.strokeRect(c * TS + 2, FY + 2, TS - 4, TS - 4);
+    } else {
+      ctx.fillStyle = 'rgba(251,242,54,' + (0.18 + 0.1 * Math.sin(time * 4 + i)) + ')'; ctx.fillRect(c * TS + 2, FY + 2, TS - 4, TS - 4);
+    }
     draw(full ? 'crib_full' : 'crib', c * TS, FY, TS, TS);
-    if (full && Math.floor(time * 2 + i) % 2) txt('z', c * TS + 40, FY + 8, 16, '#fff');
+    if (full) {
+      ctx.fillStyle = 'rgba(30,38,92,.35)'; ctx.fillRect(c * TS + 1, FY + 1, TS - 2, TS - 2);   // wiegje zelf ook in het donker
+      ctx.fillStyle = '#fbf236'; ctx.beginPath(); ctx.arc(c * TS + 10, FY + 10, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(30,38,92,1)'; ctx.beginPath(); ctx.arc(c * TS + 12.5, FY + 8.5, 4.2, 0, Math.PI * 2); ctx.fill();
+      const zt = (time * 0.8 + i * 0.37) % 1;
+      ctx.save(); ctx.globalAlpha = 1 - zt;
+      txt('z', c * TS + 34 + zt * 6, FY + 18 - zt * 10, 12, '#fff'); txt('Z', c * TS + 40 + zt * 6, FY + 12 - zt * 10, 15, '#fff');
+      ctx.restore();
+    }
     if (p && p.pacifier && p.pacifier.slot === i && !full) draw('pacifier', c * TS + 8, FY + 8 + Math.sin(time * 6) * 3, 32, 32);
   });
 
