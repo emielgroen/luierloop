@@ -105,5 +105,4 @@ Prompts for generating a matching sprite set with Gemini (Nano Banana) are in `S
 
 ## Backlog
 
-- Optional: more compact (chibi) versions of Eline and Jim, which read better at 48 pixels.
 
