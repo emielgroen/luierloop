@@ -85,6 +85,7 @@ const CONFIG = {
   // 2 spelers (race): je hebt redders die je snel weer op je benen zetten, op dezelfde rij.
   // Zijn ze op, dan krijg je strafseconden, begin je weer bij de deurmat en komen er nieuwe redders.
   raceHelpers: 3,          // redders per ronde in de race
+  deathNoteSeconds: 3.5,   // zo lang blijft de grap na een val nog in beeld
   racePenalty: 10,         // seconden stilstaan als je redders op zijn
   raceRescueSpeed: 2,      // hoeveel sneller het redden gaat dan solo (2 = ongeveer 1,6 seconde stilstaan)
   music:      true,
@@ -669,7 +670,7 @@ const fmtT = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0'
 function makePlayer(ch, side) {
   const p = {ch, side, score: 0, nextHelper: CONFIG.extraHelperEvery, helpers: [], helperPool: [],
     filled: [false, false, false, false, false], popups: [], coffee: null, pacifier: null, bonusTimer: 8,
-    phase: 'play', penaltyT: 0, penalties: 0, total: 0, deathT: 0, deathDur: 0, deathSpeed: 1, deathMsg: '', deathCause: '', rescuer: null, rescueLine: '', rescueSprite: 'oma', deaths: 0};
+    phase: 'play', penaltyT: 0, penalties: 0, total: 0, deathT: 0, deathDur: 0, deathSpeed: 1, msgT: 0, deathMsg: '', deathCause: '', rescuer: null, rescueLine: '', rescueSprite: 'oma', deaths: 0};
   resetPlayer(p);
   return p;
 }
@@ -758,7 +759,7 @@ function die(p, cause) {
 }
 function afterDeath(p) {
   if (!p.rescuer && mode === 1) return gameOver();
-  p.phase = 'play';
+  p.phase = 'play'; p.msgT = CONFIG.deathNoteSeconds;    // de grap blijft nog even staan
   if (!p.rescuer) {                                  // race: redders op = echt stilstaan, dan opnieuw beginnen
     p.phase = 'penalty'; p.penaltyT = CONFIG.racePenalty; p.penalties++;
     resetPlayer(p);
@@ -819,6 +820,7 @@ function update(dt) {
     if (goT > 0) goT -= dt;
     for (const p of players) {
       if (state !== 'play') break;                 // de ander is net gefinisht
+      if (p.msgT > 0) p.msgT -= dt;
       if (p.phase === 'play') updatePlay(p, dt);
       else if (p.phase === 'dying') { p.deathT += dt * p.deathSpeed; if (p.deathT >= p.deathDur) afterDeath(p); }
       else if (p.phase === 'penalty') {
@@ -886,13 +888,6 @@ function tileFor(r) { return r === 0 ? 'wall' : r <= 5 ? 'water' : r === 6 ? 'ru
 // Ouder met kinderwagen ervoor: één sprite, één vakje.
 // Een staand plaatje (langer dan breed) steekt boven het vakje uit; wat je raakt blijft het vakje zelf.
 const PARENT_TALL = 1.7;
-// Spelers zijn hoger dan een vakje. Schuif ze zo omlaag dat de bovenkant (de kinderwagen)
-// precies in het eigen vakje (de hitbox) valt; de ouder steekt naar achteren uit.
-function strollerDrop(id) {
-  const im = spr(id); if (!im) return 0;
-  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
-  return Math.max(0, Math.min(TS / iw, TS * PARENT_TALL / ih) * ih - TS);
-}
 function drawParent(id, x, y, size, maxH, alpha, maxW) {
   const im = spr(id); if (!im) return;
   maxH = maxH || size * PARENT_TALL;
@@ -908,9 +903,22 @@ function drawParent(id, x, y, size, maxH, alpha, maxW) {
 // Familie: even groot als de spelers, met een schaduwtje zodat ze op de vloer staan.
 function drawRelative(id, x, y, alpha) {
   ctx.save(); if (alpha != null) ctx.globalAlpha = alpha;
-  ctx.fillStyle = 'rgba(40,20,10,.28)'; ctx.beginPath(); ctx.ellipse(x + TS / 2, y + TS - 3, 15, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(40,20,10,.28)'; ctx.beginPath(); ctx.ellipse(x + TS / 2, y + TS - 1, 13, 4, 0, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  drawParent(id, x, y, TS, TS * 1.6, alpha, TS * 1.2);
+  drawInRow(id, x, y, alpha);
+}
+
+// Spelers en familie vallen binnen hun eigen rij (de hitbox): 52px hoog, iets ingedrukt,
+// bij de spelers zonder voeten (anders past de kinderwagen + ouder er niet in).
+const ROW_FIT = {crop: {eline: 0.86, jim: 0.86}, squash: 0.85, h: TS + 4};
+function drawInRow(id, x, y, alpha) {
+  const im = spr(id); if (!im) return;
+  if (im instanceof HTMLCanvasElement) return drawParent(id, x, y, TS, TS, alpha);   // ingebouwde pixel art past al
+  const iw = im.naturalWidth || im.width, ih = (im.naturalHeight || im.height) * (ROW_FIT.crop[id] || 1);
+  const h = ROW_FIT.h, w = Math.min(TS * 1.1, iw * h / ih / ROW_FIT.squash);
+  ctx.save(); if (alpha != null) ctx.globalAlpha = alpha;
+  ctx.drawImage(im, 0, 0, iw, ih, x + (TS - w) / 2, y + (TS - h) / 2, w, h);
+  ctx.restore();
 }
 
 function render() {
@@ -1000,6 +1008,7 @@ function renderBoard(p, side) {
     if (p.rescuer && p.deathT > 1.1) banner(p.rescuer + ' SCHIET TE HULP!', '#99e550', p.rescuer + ' ' + p.rescueLine);
     else banner(p.deathMsg, '#5fcde4', p.rescuer ? null : mode === 2 ? 'GEEN HULP MEER. ' + CONFIG.racePenalty + ' SEC STILSTAAN.' : 'GEEN REDDERS MEER...');
   }
+  if (p && p.msgT > 0 && p.phase !== 'dying' && (state === 'play' || state === 'paused')) deathNote(p);
   if (p && p.phase === 'penalty' && (state === 'play' || state === 'paused'))
     banner('STRAF: ' + Math.max(1, Math.ceil(p.penaltyT)), '#d95763', 'GEEN HULP MEER. EVEN STILSTAAN...');
   if (p && state === 'raceover' && overT < 1.2) {
@@ -1014,17 +1023,16 @@ function drawPlayer(p) {
   const vx = p.hop > 0 ? p.hopFromX + (p.px - p.hopFromX) * k : p.px;
   const vr = p.hop > 0 ? p.hopFromRow + (p.row - p.hopFromRow) * k : p.row;
   const lift = p.hop > 0 ? Math.sin(k * Math.PI) * 8 : 0;
-  const x = vx * TS, y = FY + vr * TS - lift, id = p.ch.id, carried = false;
-  const py = Math.min(y + strollerDrop(id), Math.max(y, FY + (ROWS - 1) * TS));   // niet onder het speelveld                 // kinderwagen in het eigen vakje, ouder loopt erachter
+  const x = vx * TS, y = FY + vr * TS - lift, id = p.ch.id;
   if (p.phase === 'dying') {
     const wet = p.deathCause === 'water' || p.deathCause === 'drift';
     if (wet) {
       const t = Math.min(1, p.deathT / 1.2);
       ctx.strokeStyle = '#e0f4ff'; ctx.lineWidth = 4;
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x + 24, y + 24, 6 + (p.deathT * 25 + i * 10) % 30, 0, Math.PI * 2); ctx.stroke(); }
-      if (t < 0.3) drawParent(id, x, py + t * 40, TS, carried, 1 - t * 3);
+      if (t < 0.3) drawInRow(id, x, y + t * 40, 1 - t * 3);
     } else {
-      if (p.deathT > 1.1 || Math.floor(time * 10) % 2) drawParent(id, x, py, TS, carried);
+      if (p.deathT > 1.1 || Math.floor(time * 10) % 2) drawInRow(id, x, y);
       if (p.deathT < 1.1) for (let i = 0; i < 5; i++) { const a = time * 4 + i * 1.256; txt('*', x + 24 + Math.cos(a) * 26, y + 8 + Math.sin(a) * 8, 18, '#fbf236'); }
     }
     if (p.rescuer && p.deathT > 1.1) {           // redder komt aanlopen
@@ -1034,8 +1042,8 @@ function drawPlayer(p) {
       drawRelative(p.rescueSprite, hx, y + hb);
       if (k2 >= 1) txt('<3', (hx + x) / 2 + 24, y - 10 - (p.deathT * 10) % 10, 16, '#5fcde4');
     }
-  } else if (p.phase === 'penalty') drawParent(id, x, py, TS, carried, 0.35 + 0.15 * Math.sin(time * 6));
-  else if (p.safeT <= 0 || Math.floor(time * 12) % 2) drawParent(id, x, py, TS, carried);
+  } else if (p.phase === 'penalty') drawInRow(id, x, y, 0.35 + 0.15 * Math.sin(time * 6));
+  else if (p.safeT <= 0 || Math.floor(time * 12) % 2) drawInRow(id, x, y);
 }
 
 function drawNapBar(p, by) {
@@ -1072,6 +1080,14 @@ function drawRaceHud(p, side) {
   drawNapBar(p, by);
 }
 
+// Na een val blijft de grap nog even onderin het bord staan (doorzichtig, je speelt gewoon door).
+function deathNote(p) {
+  const a = Math.min(1, p.msgT / 0.6), y = FY + ROWS * TS - 26;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(15,26,43,.75)'; ctx.fillRect(0, y, W, 26);
+  txt(p.deathMsg, W / 2, y + 18, fitSize(p.deathMsg, 15, W - 20), '#5fcde4');
+  ctx.restore();
+}
 function banner(text, color, sub, w = W) {
   ctx.fillStyle = 'rgba(15,26,43,.88)'; ctx.fillRect(0, FY + 5.5 * TS, w, sub ? 2.4 * TS : 2 * TS);
   ctx.fillStyle = color; ctx.fillRect(0, FY + 5.5 * TS, w, 4);
