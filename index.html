@@ -405,8 +405,8 @@ BUILTIN.mat = mk(16, 16, p => {
 
 /* Sprite-slots: wat Gemini mag vervangen. w = breedte in tegels. */
 const SLOTS = [
-  {id:'eline',     w:1, name:'Eline',              hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje.'},
-  {id:'jim',       w:1, name:'Jim',                hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje.'},
+  {id:'eline',     w:1, h:1.7, name:'Eline',       hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje. Staand formaat mag.'},
+  {id:'jim',       w:1, h:1.7, name:'Jim',         hint:'Speler: van achteren, kinderwagen voor zich, samen in één plaatje. Staand formaat mag.'},
   {id:'diaper',    w:1, name:'Poepluier',          hint:'Obstakel.'},
   {id:'vacuum',    w:1, name:'Robotstofzuiger',    hint:'Obstakel.'},
   {id:'bakfiets',  w:2, name:'Bakfiets',           hint:'2 tegels breed, kind in de bak, rijdt naar rechts.'},
@@ -870,7 +870,19 @@ function fitSize(s, size, maxW) {
 function tileFor(r) { return r === 0 ? 'wall' : r <= 5 ? 'water' : r === 6 ? 'rug' : r <= 10 ? 'floor' : 'mat'; }
 
 // Ouder met kinderwagen ervoor: één sprite, één vakje.
-function drawParent(id, x, y, size, _unused, alpha) { draw(id, x, y, size, size, false, alpha); }
+// Een staand plaatje (langer dan breed) steekt boven het vakje uit; wat je raakt blijft het vakje zelf.
+const PARENT_TALL = 1.7;
+function drawParent(id, x, y, size, maxH, alpha) {
+  const im = spr(id); if (!im) return;
+  maxH = maxH || size * PARENT_TALL;
+  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  const k = Math.min(size / iw, maxH / ih), dw = iw * k, dh = ih * k;
+  ctx.save();
+  if (alpha != null) ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = !(im instanceof HTMLCanvasElement);
+  ctx.drawImage(im, x + (size - dw) / 2, y + size - dh, dw, dh);   // onderkant op de onderkant van het vakje
+  ctx.restore();
+}
 
 function render() {
   const CW = cv.width;
@@ -1050,7 +1062,7 @@ function drawTitle() {
     const sel = mode === 2 || p.i === charIdx, bob = sel ? Math.sin(time * 5 + (p.side || 0)) * 3 : 0;
     const frame = mode === 2 ? SIDE_COLOR[p.side] : Math.floor(time * 4) % 2 ? '#5fcde4' : '#fbf236';
     if (sel) { ctx.strokeStyle = frame; ctx.lineWidth = 4; ctx.strokeRect(p.x - 62, 188, 124, 168); }
-    drawParent(p.c.id, p.x - 56, 202 + bob, 112, false, sel ? 1 : 0.45);
+    drawParent(p.c.id, p.x - 56, 210 + bob, 112, 132, sel ? 1 : 0.45);
     txt(p.c.name, p.x, 334, 22, sel ? '#fff' : '#9badb7');
     if (mode === 2) txt(sideLabel(p.side), p.x, 376, 18, SIDE_COLOR[p.side]);
   }
@@ -1207,7 +1219,7 @@ function processImage(img, slot) {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d.data[(y * w + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     if (x1 >= 0) { bx = x0; by = y0; bw = x1 - x0 + 1; bh = y1 - y0 + 1; }
   }
-  const OH = 96, OW = 96 * slot.w, out = canvasOf(OW, OH), o = out.getContext('2d');
+  const OH = Math.round(96 * (slot.h || 1)), OW = 96 * slot.w, out = canvasOf(OW, OH), o = out.getContext('2d');
   if (slot.tile) o.drawImage(c, 0, 0, w, h, 0, 0, OW, OH);
   else { const s = Math.min(OW / bw, OH / bh), dw = bw * s, dh = bh * s; o.drawImage(c, bx, by, bw, bh, (OW - dw) / 2, (OH - dh) / 2, dw, dh); }
   return out.toDataURL('image/png');

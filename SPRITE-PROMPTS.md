@@ -53,7 +53,9 @@ Next sprite, same style and rules. Eline, a young mother, seen from BEHIND as sh
 the camera, pushing a blue baby stroller that is in front of her (so the stroller is further
 from the camera, above her in the image, partly hidden by her). Blond hair, cool street look:
 oversized jacket, wide trousers, chunky sneakers. She and the stroller together form one compact,
-roughly square sprite. Slightly top-down view, like an old Zelda game.
+roughly square sprite. Slightly top-down view, like an old Zelda game. Compact chibi
+proportions: big head, short body and legs, so the whole figure plus stroller is about as wide as
+it is tall. No text or logos on the clothes.
 ```
 
 **Jim** (`jim`)
@@ -63,6 +65,8 @@ the camera, pushing a blue baby stroller that is in front of him (so the strolle
 the camera, above him in the image, partly hidden by him). Slim, neat street look: short dark hair,
 tidy jacket, slim trousers, clean white sneakers. He and the stroller together form one compact,
 roughly square sprite. Slightly top-down view, like an old Zelda game. Same stroller as Eline's.
+Compact chibi proportions: big head, short body and legs, so the whole figure plus stroller is
+about as wide as it is tall. No text or logos on the clothes.
 ```
 
 ### Obstacles in the living room
