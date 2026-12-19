@@ -45,12 +45,11 @@ same traffic (same relatives, bakfietsen and ducks at the same moment), so it's 
 
 - Each player has 3 rescuers (bottles in the bottom bar). Fall, and a guest helps you up in about 1.5 seconds,
   on the same row, like in solo mode.
-- Out of rescuers? **+10 seconds penalty**, back to the doormat, and 3 new rescuers. Your babies stay in bed.
-  The penalty shows next to your time: `TIJD 0:42.1 (+10)`.
-- Your time = clock + penalties. Finishing first doesn't always win: the other player gets to keep going as long as
-  they can still beat your time (their HUD shows `HAAL 1:12.0`). The race ends as soon as that's no longer possible.
+- Out of rescuers? You stand still for **10 seconds** (a countdown shows on your board), then you go back to the
+  doormat with 3 new rescuers. Your babies stay in bed.
+- The penalty is real waiting time, nothing is added to the clock: whoever gets all 5 babies in bed first, wins.
 - With the nap timer switched on, a baby waking up counts as a fall.
-- The results screen shows the winning time, the other player's result, falls and penalties.
+- The results screen shows the winning time, the other player's result, falls and how many times each player had to sit out.
   The title screen lists the 5 fastest races.
 
 ## Controllers
@@ -81,7 +80,7 @@ helpers:    3,                          // rescuers per game
 napTimer:   false,                      // true = babies wake up if you take too long
 napSeconds: 40,                         // more = easier (only with napTimer on)
 raceHelpers: 3,                         // race: rescuers before you get a penalty
-racePenalty: 10,                        // race: penalty seconds when your rescuers run out
+racePenalty: 10,                        // race: seconds you stand still when your rescuers run out
 raceRescueSpeed: 2,                     // race: how much faster a rescue is than in solo
 ```
 
