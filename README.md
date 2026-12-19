@@ -16,8 +16,8 @@ the bath on nursing pillows, sponges and rubber ducks to put 5 babies to bed.
 | Arrows / WASD | Move one step. In the race the left player uses WASD, the right player the arrows |
 | Up/down or 1/2 (title screen) | 1 player or 2 players (race) |
 | Space / Enter / click | Start, continue |
-| Controller | D-pad or left stick to move, Cross/B or Circle/A to start, Options/+ to pause |
-| P or Esc | Pause |
+| Controller | D-pad or left stick to move, Cross/B or Circle/A to start, Options/+ to pause, Share/Create/- to pause and press again to go back to the start menu |
+| P or Esc | Pause (then Q: back to the start menu) |
 | M | Sound on/off |
 | F | Fullscreen |
 | S (title screen) | Sprite studio (swap in your own images) |
@@ -31,7 +31,9 @@ The leaderboard (top 10, with names) and the fastest races are stored in the bro
   helps you up with a line ("BRENGT EEN STROOPWAFEL.") and you carry on from the same row, invulnerable (blinking)
   for 2 seconds. In the bath they put you on the nearest raft. When nobody's left: game over.
   Every 5000 points another guest "komt ook langs" (an extra life).
-- 40 seconds per baby (the DUTJE bar). Coffee on the play mat gives +100 and +10 seconds; a pacifier in a crib +200.
+- Coffee on the play mat gives +100; a pacifier in a crib +200.
+- Optional nap timer (off by default): set `napTimer: true` and each baby wakes up after 40 seconds (the DUTJE bar);
+  coffee then also gives +10 seconds.
 - All 5 cribs full: +1000 and the next level, where everything is faster.
 - Ducks that blink are about to dive under.
 
@@ -47,7 +49,7 @@ same traffic (same relatives, bakfietsen and ducks at the same moment), so it's 
   The penalty shows next to your time: `TIJD 0:42.1 (+10)`.
 - Your time = clock + penalties. Finishing first doesn't always win: the other player gets to keep going as long as
   they can still beat your time (their HUD shows `HAAL 1:12.0`). The race ends as soon as that's no longer possible.
-- The nap timer still counts: if it runs out, the baby wakes up and that counts as a fall.
+- With the nap timer switched on, a baby waking up counts as a fall.
 - The results screen shows the winning time, the other player's result, falls and penalties.
   The title screen lists the 5 fastest races.
 
@@ -64,7 +66,8 @@ works; Firefox on a Mac is unreliable).
    controller is theirs (`WASD / PS4`). The keyboard keeps working too, so you can mix a controller and a keyboard.
 
 Controllers rumble when you fall (PS4/PS5 in Chrome). If a controller disconnects mid-race, the game pauses.
-To reassign controllers, reload the page.
+To free a controller's side on the title screen, press Share/Create/- on it; the next controller that presses a
+button takes that side.
 
 ## Personalising
 
@@ -75,7 +78,8 @@ title:      'LUIERLOOP',
 subtitle:   'EEN BABYSHOWER-GAME VOOR ELINA & JIM',
 family: ['OMA', 'OPA', 'TANTE', ...],   // <- the guest list: everyone at the baby shower
 helpers:    3,                          // rescuers per game
-napSeconds: 40,                         // more = easier
+napTimer:   false,                      // true = babies wake up if you take too long
+napSeconds: 40,                         // more = easier (only with napTimer on)
 raceHelpers: 3,                         // race: rescuers before you get a penalty
 racePenalty: 10,                        // race: penalty seconds when your rescuers run out
 raceRescueSpeed: 2,                     // race: how much faster a rescue is than in solo
@@ -94,7 +98,9 @@ Jim: slim, neat street look.
 
 The music is an original boom-bap beat (A minor, 92 BPM) made in the browser; M turns it off.
 
+Prompts for generating a matching sprite set with Gemini (Nano Banana) are in `SPRITE-PROMPTS.md`.
+
 ## Backlog
 
-- Write the Gemini (Nano Banana) prompt for a matching sprite set, then import the results.
+- Generate the sprites with `SPRITE-PROMPTS.md` and import them.
 

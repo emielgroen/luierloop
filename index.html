@@ -79,7 +79,8 @@ const CONFIG = {
            'Leanne', 'Semna', 'Sandy', 'Maria', 'Anke', 'Lisa', 'Olga', 'Lisa', 'Wessel', 'Anouk', 'Benny'],
   // Speel je Eline, dan kan Jim je ook redden (en andersom). Dat regelt de game zelf.
   helpers:    3,           // hoeveel redders je per spel krijgt
-  napSeconds: 40,          // seconden per baby voordat hij wakker wordt
+  napTimer:   false,       // true = de baby wordt wakker als je te lang doet (balk DUTJE onderin)
+  napSeconds: 40,          // seconden per baby voordat hij wakker wordt (alleen als napTimer aan staat)
   extraHelperEvery: 5000,  // punten voor een extra redder
   // 2 spelers (race): je hebt redders die je snel weer op je benen zetten, op dezelfde rij.
   // Zijn ze op, dan krijg je strafseconden, begin je weer bij de deurmat en komen er nieuwe redders.
@@ -823,7 +824,7 @@ function hitInRow(p, r) {
 function updatePlay(p, dt) {
   if (p.hop > 0) p.hop = Math.max(0, p.hop - dt);
   if (p.safeT > 0) p.safeT = Math.max(0, p.safeT - dt);
-  p.napLeft -= dt;
+  if (CONFIG.napTimer) p.napLeft -= dt;
   if (p.napLeft <= 0) { p.napLeft = 0; return die(p, 'timeout'); }
 
   p.bonusTimer -= dt;
@@ -849,7 +850,7 @@ function updatePlay(p, dt) {
   }
   if (p.row === 6 && p.coffee && Math.round(p.px) === p.coffee.col) {
     addScore(p, 100); p.napLeft = Math.min(CONFIG.napSeconds, p.napLeft + 10);
-    popup(p, 'KOFFIE! LAUW. +100 +10 SEC', p.coffee.col, 6, '#fbf236'); p.coffee = null; sfx('pickup');
+    popup(p, CONFIG.napTimer ? 'KOFFIE! LAUW. +100 +10 SEC' : 'KOFFIE! LAUW. +100', p.coffee.col, 6, '#fbf236'); p.coffee = null; sfx('pickup');
   }
 }
 
@@ -886,7 +887,7 @@ function render() {
   if (state === 'countdown') banner(String(Math.ceil(countT)), '#fbf236',
     players.map(p => p.ch.name + ': ' + sideLabel(p.side)).join('     ') + "     5 BABY'S IN BED. WIE IS ER HET EERST?", CW);
   if (state === 'play' && goT > 0) txt('GO!', CW / 2, FY + 6.5 * TS, 72, '#99e550');
-  if (state === 'paused') banner('PAUZE', '#fbf236', 'DRUK OP P OM VERDER TE GAAN', CW);
+  if (state === 'paused') banner('PAUZE', '#fbf236', 'VERDER: P / OPTIONS / +     NAAR HET BEGIN: Q / SHARE / -', CW);
   if (state === 'title') drawTitle();
   if (state === 'gameover') drawGameOver();
   if (state === 'raceover') drawRaceOver();
@@ -987,6 +988,7 @@ function drawPlayer(p) {
 }
 
 function drawNapBar(p, by) {
+  if (!CONFIG.napTimer) return;
   txt('DUTJE', 296, by + 25, 16, '#fff', 'left');
   const bw = 250, bx = 360, frac = p ? p.napLeft / CONFIG.napSeconds : 1;
   ctx.fillStyle = '#000'; ctx.fillRect(bx, by + 14, bw, 20);
@@ -1248,6 +1250,7 @@ function startOrContinue() {
   else if (state === 'raceover' && overT > 2) state = 'title';
   else if (state === 'paused') state = pausedFrom;
 }
+function toTitle() { state = 'title'; pausedFrom = null; sfx('select'); }
 function togglePause() {
   if (state === 'paused') state = pausedFrom;
   else if (['play', 'levelup', 'countdown'].includes(state)) { pausedFrom = state; state = 'paused'; }
@@ -1264,6 +1267,7 @@ addEventListener('keydown', e => {
   if (k === 'm' || k === 'M') return toggleMute();
   if (k === 'f' || k === 'F') return fullscreen();
   if (k === 'p' || k === 'P' || k === 'Escape') return togglePause();
+  if ((k === 'q' || k === 'Q') && state === 'paused') return toTitle();
   if (state === 'title') {
     if (k === 's' || k === 'S') return openStudio();
     if (k === '1') return setMode(1);
@@ -1342,8 +1346,16 @@ addEventListener('gamepaddisconnected', e => {
 function padPress(index, btn) {
   initAudio();
   const dir = {up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0]}[btn];
-  if (nameEntry.classList.contains('open')) { if (btn === 'ok') closeNameEntry(true); return; }
+  if (nameEntry.classList.contains('open')) { if (btn === 'ok') closeNameEntry(true); else if (btn === 'back') closeNameEntry(false); return; }
   if (studio.classList.contains('open')) return;
+  if (btn === 'back') {                              // Share / Create / min-knop
+    if (state === 'title') {                         // race: controller laat zijn kant weer los
+      const side = padSide(index); if (side >= 0) { sidePad[side] = null; sfx('bonk'); }
+      return;
+    }
+    if (state === 'paused' || state === 'gameover' || state === 'raceover') return toTitle();
+    return togglePause();                            // tijdens het spelen eerst pauze, nog een keer = naar het begin
+  }
   if (btn === 'start') { if (state === 'title' || state === 'gameover' || state === 'raceover') return startOrContinue(); return togglePause(); }
   if (state === 'title') {
     if (mode === 2 && padSide(index) < 0) {          // nieuwe controller: neem de eerste vrije kant
@@ -1370,7 +1382,7 @@ function pollPads() {
     const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
     const now = {
       up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, left: b(14) || ax < -0.6, right: b(15) || ax > 0.6,
-      ok: b(0) || b(1), start: b(9),
+      ok: b(0) || b(1), start: b(9), back: b(8),
     };
     for (const k in now) { if (now[k] && !pad.prev[k]) padPress(gp.index, k); }
     pad.prev = now;
