@@ -424,7 +424,7 @@ const SLOTS = [
   {id:'bottle',    w:1, name:'Flesje',             hint:'Icoon voor je redders.'},
   {id:'floor',     w:1, tile:true, name:'Vloertegel',    hint:'Naadloos.'},
   {id:'rug',       w:1, tile:true, name:'Speelkleed',    hint:'Veilige middenrij.'},
-  {id:'water',     w:1, tile:true, name:'Badwater',      hint:'Naadloos.'},
+  {id:'water',     w:1, tile:true, span:2, name:'Badwater', hint:'Naadloos. Beslaat 2x2 vakjes.'},
   {id:'wall',      w:1, tile:true, name:'Behang',        hint:'Bovenste rij.'},
   {id:'mat',       w:1, tile:true, name:'Deurmat',       hint:'Onderste rijen.'},
 ];
@@ -449,6 +449,15 @@ loadCustom();
 function spr(id) { return custom[id] || files[id] || BUILTIN[id]; }
 function sprSource(id) { return custom[id] ? 'jouw upload' : files[id] ? 'assets/' + id + '.png' : 'ingebouwd'; }
 
+// Een tegelplaatje mag meerdere vakjes beslaan (span), zodat een patroon niet tot ruis krimpt.
+function tileSpan(id) { const im = spr(id); return im instanceof HTMLCanvasElement ? 1 : (SLOT[id].span || 1); }
+function drawTile(id, x, y, c, r) {
+  const im = spr(id); if (!im) return;
+  const n = tileSpan(id), iw = (im.naturalWidth || im.width) / n, ih = (im.naturalHeight || im.height) / n;
+  const sc = ((c % n) + n) % n, sr = ((r % n) + n) % n;
+  ctx.imageSmoothingEnabled = !(im instanceof HTMLCanvasElement);
+  ctx.drawImage(im, sc * iw, sr * ih, iw, ih, x, y, TS, TS);
+}
 function draw(id, x, y, w, h, flip, alpha) {
   const im = spr(id); if (!im) return;
   const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
@@ -909,11 +918,11 @@ function renderBoard(p, side) {
   for (let r = 0; r < ROWS; r++) {
     const id = tileFor(r), y = FY + r * TS;
     if (id === 'water') continue;
-    for (let c = 0; c < COLS; c++) draw(id, c * TS, y, TS, TS);
+    for (let c = 0; c < COLS; c++) drawTile(id, c * TS, y, c, r);
   }
   ctx.save(); ctx.beginPath(); ctx.rect(0, FY + TS, W, 5 * TS); ctx.clip();
-  const sh = (time * 10) % TS;
-  for (let r = 1; r <= 5; r++) for (let c = -1; c <= COLS; c++) draw('water', c * TS + (r % 2 ? sh : -sh), FY + r * TS, TS, TS);
+  const ws = tileSpan('water'), sh = (time * 10) % (TS * ws);
+  for (let r = 1; r <= 5; r++) for (let c = -ws; c <= COLS + ws; c++) drawTile('water', c * TS + (r % 2 ? sh : -sh), FY + r * TS, c, r);
   ctx.restore();
 
   CRIBS.forEach((c, i) => {
@@ -1220,7 +1229,7 @@ function processImage(img, slot) {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d.data[(y * w + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     if (x1 >= 0) { bx = x0; by = y0; bw = x1 - x0 + 1; bh = y1 - y0 + 1; }
   }
-  const OH = Math.round(96 * (slot.h || 1)), OW = 96 * slot.w, out = canvasOf(OW, OH), o = out.getContext('2d');
+  const sp = slot.span || 1, OH = Math.round(96 * (slot.h || 1)) * sp, OW = 96 * slot.w * sp, out = canvasOf(OW, OH), o = out.getContext('2d');
   if (slot.tile) o.drawImage(c, 0, 0, w, h, 0, 0, OW, OH);
   else { const s = Math.min(OW / bw, OH / bh), dw = bw * s, dh = bh * s; o.drawImage(c, bx, by, bw, bh, (OW - dw) / 2, (OH - dh) / 2, dw, dh); }
   return out.toDataURL('image/png');

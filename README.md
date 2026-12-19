@@ -98,9 +98,12 @@ Jim: slim, neat street look.
 
 The music is an original boom-bap beat (A minor, 92 BPM) made in the browser; M turns it off.
 
+The current set in `assets/` was made with Gemini (Nano Banana). Tiles are one repeat of the pattern; the water
+tile spans 2x2 cells so its waves stay visible.
+
 Prompts for generating a matching sprite set with Gemini (Nano Banana) are in `SPRITE-PROMPTS.md`.
 
 ## Backlog
 
-- Generate the last three tiles (water, wall, mat) with `SPRITE-PROMPTS.md`; the other sprites are in `assets/`.
+- Optional: more compact (chibi) versions of Eline and Jim, which read better at 48 pixels.
 
