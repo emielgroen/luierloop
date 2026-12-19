@@ -410,10 +410,10 @@ const SLOTS = [
   {id:'diaper',    w:1, name:'Poepluier',          hint:'Obstakel.'},
   {id:'vacuum',    w:1, name:'Robotstofzuiger',    hint:'Obstakel.'},
   {id:'bakfiets',  w:2, name:'Bakfiets',           hint:'2 tegels breed, kind in de bak, rijdt naar rechts.'},
-  {id:'oma',       w:1, name:'Oma',                hint:'Familie.'},
-  {id:'opa',       w:1, name:'Opa',                hint:'Familie.'},
-  {id:'tante',     w:1, name:'Tante',              hint:'Familie.'},
-  {id:'oom',       w:1, name:'Oom',                hint:'Familie.'},
+  {id:'oma', w:1, h:1.67, name:'Oma', hint:'Familie. Staand, hoog formaat.'},
+  {id:'opa', w:1, h:1.67, name:'Opa', hint:'Familie. Staand, hoog formaat.'},
+  {id:'tante', w:1, h:1.67, name:'Tante', hint:'Familie. Staand, hoog formaat.'},
+  {id:'oom', w:1, h:1.67, name:'Oom', hint:'Familie. Staand, hoog formaat.'},
   {id:'duck',      w:1, name:'Badeendje',          hint:'Drijft, kijkt naar rechts.'},
   {id:'pillow',    w:3, name:'Voedingskussen',     hint:'Vlot, 3 tegels breed.'},
   {id:'sponge',    w:2, name:'Badspons',           hint:'Vlot, 2 tegels breed.'},
@@ -886,16 +886,24 @@ function tileFor(r) { return r === 0 ? 'wall' : r <= 5 ? 'water' : r === 6 ? 'ru
 // Ouder met kinderwagen ervoor: één sprite, één vakje.
 // Een staand plaatje (langer dan breed) steekt boven het vakje uit; wat je raakt blijft het vakje zelf.
 const PARENT_TALL = 1.7;
-function drawParent(id, x, y, size, maxH, alpha) {
+function drawParent(id, x, y, size, maxH, alpha, maxW) {
   const im = spr(id); if (!im) return;
   maxH = maxH || size * PARENT_TALL;
   const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
-  const k = Math.min(size / iw, maxH / ih), dw = iw * k, dh = ih * k;
+  const k = Math.min((maxW || size) / iw, maxH / ih), dw = iw * k, dh = ih * k;
   ctx.save();
   if (alpha != null) ctx.globalAlpha = alpha;
   ctx.imageSmoothingEnabled = !(im instanceof HTMLCanvasElement);
   ctx.drawImage(im, x + (size - dw) / 2, y + size - dh, dw, dh);   // onderkant op de onderkant van het vakje
   ctx.restore();
+}
+
+// Familie: even groot als de spelers, met een schaduwtje zodat ze op de vloer staan.
+function drawRelative(id, x, y, alpha) {
+  ctx.save(); if (alpha != null) ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(40,20,10,.28)'; ctx.beginPath(); ctx.ellipse(x + TS / 2, y + TS - 3, 15, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  drawParent(id, x, y, TS, TS * 1.6, alpha, TS * 1.2);
 }
 
 function render() {
@@ -968,7 +976,7 @@ function renderBoard(p, side) {
             ctx.fillStyle = 'rgba(230,225,215,.35)'; ctx.fillRect(dx, dy, 2, 2);
           }
         }
-        if (RELATIVES.includes(o.kind)) drawParent(o.kind, o.x * TS, y + bob, TS, TS * 1.5);   // staand: steekt boven het vakje uit
+        if (RELATIVES.includes(o.kind)) drawRelative(o.kind, o.x * TS, y + bob);   // staand: steekt boven het vakje uit
         else draw(o.kind, o.x * TS, y + bob, o.w * TS, TS, flip);
       }
     }
@@ -1015,7 +1023,7 @@ function drawPlayer(p) {
       const k2 = Math.min(1, (p.deathT - 1.1) / 0.8), fromLeft = vx > 5;
       const tx = fromLeft ? x - TS : x + TS, sx = fromLeft ? -TS : W;
       const hx = sx + (tx - sx) * k2, hb = k2 < 1 ? Math.abs(Math.sin(p.deathT * 14)) * -5 : 0;
-      drawParent(p.rescueSprite, hx, y + hb, TS, TS * 1.5);
+      drawRelative(p.rescueSprite, hx, y + hb);
       if (k2 >= 1) txt('<3', (hx + x) / 2 + 24, y - 10 - (p.deathT * 10) % 10, 16, '#5fcde4');
     }
   } else if (p.phase === 'penalty') drawParent(id, x, y, TS, carried, 0.35 + 0.15 * Math.sin(time * 6));
